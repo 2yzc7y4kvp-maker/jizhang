@@ -1,0 +1,6 @@
+# 本地账本数据（个人信息，不上传）
+合并数据-*.json
+*备份*.json
+node_modules/
+.DS_Store
+Thumbs.db
