@@ -99,8 +99,10 @@ old.push({ id: 'y3', date: '2025-07-06', amount: 200, cat: 'traffic', pay: 'wech
 const s2 = J.monthStats(st(old.concat(state.tx), state.subs), '2025-11', '2025-12-05');
 ok('高于均值报警', s2.anomalies.some(a => a.kind === 'up'));
 ok('大额占比报警', s2.anomalies.some(a => a.kind === 'big'));
-ok('游戏突增报警', s2.anomalies.some(a => a.kind === 'cat'));
 ok('差值算对', s2.deltaPct > 0);
+ok('按备注汇总包含最大项', s2.byNote[0].name === '三个 3A' && s2.byNote[0].amount === 894);
+eq('旧数据无备注时保留分类名展示', J.displayNote({ cat: 'food', note: '' }), '餐饮');
+eq('有备注时优先展示备注', J.displayNote({ cat: 'other', note: 'kfc' }), 'kfc');
 
 /* 当前月日均只用已过天数 */
 const cur = J.monthStats(st([
@@ -132,8 +134,11 @@ const q1 = J.parseQuickInput('晚饭 35 零食 12', { defaultPay: 'alipay', bigT
 eq('多笔自动拆单数量', q1.length, 2);
 eq('拆单第一笔名称', q1[0].note, '晚饭');
 eq('拆单第一笔金额', q1[0].amount, 35);
-eq('拆单第一笔分类', q1[0].cat, 'food');
+eq('拆单不强制加分类', q1[0].cat, undefined);
 eq('拆单第二笔金额', q1[1].amount, 12);
+
+const qKfc = J.parseQuickInput('kfc 50', { defaultPay: 'alipay', bigThreshold: 500 });
+eq('kfc 50 记为备注 kfc', qKfc.length === 1 && qKfc[0].note === 'kfc' && qKfc[0].amount === 50, true);
 
 const q2 = J.parseQuickInput('午饭23, 奶茶12.5 微信', { defaultPay: 'alipay', bigThreshold: 500 });
 eq('逗号分隔+支付识别', q2.length, 2);
@@ -142,7 +147,17 @@ eq('小数金额', q2[1].amount, 12.5);
 
 const q3 = J.parseQuickInput('耳机899', { defaultPay: 'alipay', bigThreshold: 500 });
 eq('大额自动标记', q3[0].big, true);
-eq('数码分类识别', q3[0].cat, 'digital');
+eq('大额备注保留', q3[0].note, '耳机');
+
+const noteMergeState = J.migrate({
+  tx: [
+    { id: 'n1', date: '2026-12-10', amount: 50, pay: 'alipay', note: 'kfc' },
+    { id: 'n2', date: '2026-12-11', amount: 35, pay: 'wechat', note: 'KFC' }
+  ],
+  subs: []
+});
+const noteMergeStats = J.monthStats(noteMergeState, '2026-12', '2026-12-20');
+eq('同名备注大小写合并汇总', noteMergeStats.byNote.length === 1 && noteMergeStats.byNote[0].amount === 85 && noteMergeStats.byNote[0].count === 2, true);
 
 const bState = J.migrate({
   tx: [{ id: 'b1', date: '2026-12-19', amount: 2245.39, cat: 'food', pay: 'alipay', note: '餐饮' }],

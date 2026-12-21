@@ -448,24 +448,59 @@ input[type="date"] { min-width: 0; }
 .subcard.off { opacity: .5; }
 
 /* ---------- 统计页（#/summary） ---------- */
-.yeartotal {
-  display: flex; align-items: baseline; gap: 8px; padding: 6px 0 12px;
-  border-bottom: 1px solid var(--line2); margin-bottom: 6px;
+.stat-hero { padding: 4px 0 14px; }
+.stat-hero-label { font-size: 13px; color: var(--muted); }
+.stat-hero-num {
+  font-size: 40px; font-weight: 750; letter-spacing: -.025em; line-height: 1.1;
+  font-variant-numeric: tabular-nums; color: var(--ink); margin: 4px 0 4px;
 }
-.yeartotal b { font-size: 32px; font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
-.yeartotal span { font-size: 12.5px; color: var(--muted); }
+.stat-hero-sub { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.trend-wrap {
+  padding: 12px 0 16px; border-top: 1px solid var(--line2); border-bottom: 1px solid var(--line2);
+  margin-bottom: 8px;
+}
+.trend-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  font-size: 12px; color: var(--muted); margin-bottom: 12px;
+}
+.trend-bars {
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; align-items: end;
+  height: 112px;
+}
+.trend-col {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+  gap: 5px; height: 100%; min-width: 0; text-decoration: none;
+}
+.trend-col:active { opacity: .7; }
+.trend-val {
+  font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.trend-bar-track {
+  width: 100%; max-width: 28px; height: 68px; display: flex; align-items: flex-end;
+}
+.trend-bar {
+  width: 100%; border-radius: 6px 6px 3px 3px; background: var(--track);
+  min-height: 4px; transition: height .25s ease;
+}
+.trend-col.cur .trend-bar { background: var(--accent); }
+.trend-col.cur .trend-val, .trend-col.cur .trend-m { color: var(--ink); font-weight: 600; }
+.trend-m { font-size: 11px; color: var(--muted); }
 
 .mcard {
-  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
   padding: 13px 0; border-bottom: 1px solid var(--line2);
 }
+.mcard:last-child { border-bottom-color: transparent; }
 .mcard:active { opacity: .68; }
 .mcard-l { flex: 1; min-width: 0; }
 .mcard-l b { display: block; font-size: 15px; font-weight: 600; }
 .mcard-l small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 .mcard-r { text-align: right; flex: none; }
 .mcard-r b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; font-weight: 650; }
-.mcard-r small { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+.mcard-r small { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.mcard-arrow { color: var(--muted); font-size: 16px; flex: none; margin-left: 2px; }
 .saved { color: var(--accent); }
 .pending { color: var(--warn); }
 
@@ -473,24 +508,48 @@ input[type="date"] { min-width: 0; }
 .pagehead { display: flex; align-items: center; gap: 6px; padding: 2px 0 10px; }
 .back-btn {
   width: 34px; height: 34px; margin-left: -8px; border-radius: 10px;
-  display: grid; place-items: center; color: var(--ink2);
+  display: grid; place-items: center; color: var(--ink2); flex: none;
 }
-.pagehead h2 { font-size: 18px; font-weight: 700; margin: 0; flex: 1; }
+.pagehead h2 {
+  font-size: 18px; font-weight: 700; margin: 0; flex: 1;
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.status-pill {
+  font-size: 11px; font-weight: 550; padding: 2px 7px; border-radius: 99px;
+  background: var(--accent-soft); color: var(--accent); flex: none;
+}
+.status-pill.pending { background: var(--warn-soft); color: var(--warn); }
+.head-act {
+  font-size: 13px; font-weight: 600; color: var(--accent); padding: 6px 4px; flex: none;
+}
+.head-act:active { opacity: .7; }
 
-.big-total { padding: 6px 0 16px; }
-.big-total small { display: block; font-size: 12px; color: var(--muted); }
-.big-total b { font-size: 40px; font-weight: 750; letter-spacing: -.025em; font-variant-numeric: tabular-nums; line-height: 1.12; }
-.big-total em { display: block; font-style: normal; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.big-total { padding: 4px 0 14px; }
+.big-total small { display: block; font-size: 12.5px; color: var(--muted); }
+.big-total b {
+  display: block; font-size: 42px; font-weight: 750; letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums; line-height: 1.1; margin: 4px 0 6px;
+}
+.big-total em {
+  display: block; font-style: normal; font-size: 12.5px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 
 .split3 {
   display: grid; grid-template-columns: repeat(3, 1fr);
-  padding: 12px 0; border-top: 1px solid var(--line2); border-bottom: 1px solid var(--line2);
-  margin-bottom: 16px;
+  padding: 12px 0 10px; border-top: 1px solid var(--line2);
 }
 .split3 div + div { padding-left: 12px; border-left: 1px solid var(--line2); }
-.split3 small { display: block; font-size: 11.5px; color: var(--muted); }
+.split3 small { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); }
+.split3 .sdot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .split3 b { font-size: 16px; font-variant-numeric: tabular-nums; font-weight: 650; }
 .split3 .w { color: var(--warn); }
+
+.stack-bar {
+  display: flex; height: 7px; border-radius: 99px; overflow: hidden;
+  background: var(--track); gap: 2px; margin: 4px 0 16px;
+}
+.stack-bar i { display: block; height: 100%; border-radius: 99px; }
 
 .section-block { padding: 14px 0; border-top: 1px solid var(--line2); }
 .section-block h3 {
@@ -501,11 +560,15 @@ input[type="date"] { min-width: 0; }
 
 .barline { margin-bottom: 11px; }
 .barline:last-child { margin-bottom: 0; }
-.bar-top { display: flex; justify-content: space-between; align-items: center; font-size: 13px; margin-bottom: 5px; }
-.bar-top b { font-weight: 550; display: inline-flex; align-items: center; gap: 6px; }
-.bar-top b svg { width: 15px; height: 15px; color: var(--ink2); }
-.bar-top span { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
-.bar { height: 7px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.bar-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13.5px; margin-bottom: 5px; }
+.bar-top b {
+  font-weight: 550; display: inline-flex; align-items: center; gap: 6px;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bar-top b svg { width: 15px; height: 15px; color: var(--ink2); flex: none; }
+.bar-sub { font-size: 11.5px; font-weight: 450; color: var(--muted); flex: none; }
+.bar-top > span { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; flex: none; }
+.bar { height: 6px; border-radius: 99px; background: var(--track); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
 
 .minirow {
@@ -518,16 +581,21 @@ input[type="date"] { min-width: 0; }
 .minirow .v { font-variant-numeric: tabular-nums; font-weight: 600; flex: none; }
 
 .anom {
-  background: var(--warn-soft); border-radius: 12px; padding: 11px 13px; margin-bottom: 10px;
+  background: var(--warn-soft); border-radius: 12px; padding: 10px 13px; margin-bottom: 10px;
 }
 .anom b { display: block; font-size: 13px; color: var(--warn); margin-bottom: 2px; }
 .anom p { margin: 0; font-size: 12px; color: var(--ink2); line-height: 1.5; }
-.anom.calm { background: var(--accent-soft); }
-.anom.calm b { color: var(--accent); }
 
+.summary-box {
+  background: var(--card-elev); border-radius: var(--radius);
+  padding: 14px 15px; margin-top: 14px;
+}
+.summary-box h3 {
+  font-size: 12.5px; color: var(--muted); font-weight: 550; margin: 0 0 8px;
+}
 .summary-text {
-  white-space: pre-wrap; font-size: 13.5px; line-height: 1.8; color: var(--ink2);
-  margin: 0 0 4px;
+  white-space: pre-wrap; font-size: 13.5px; line-height: 1.78; color: var(--ink2);
+  margin: 0;
 }
 .saved-note {
   display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted);
@@ -701,6 +769,13 @@ input[type="date"] { min-width: 0; }
     return null;
   }
   function payOf(key) { return byKey(PAYS, key) || { key: key || 'other', name: '其他方式', short: '其他', color: '#8a8f98' }; }
+  function displayNote(t) {
+    if (!t) return '未备注';
+    var n = String(t.note || '').trim();
+    if (n) return n;
+    if (t.cat) return catOf(t.cat).name;
+    return '未备注';
+  }
   function catOf(key) { return byKey(CATS, key) || byKey(CATS, 'other'); }
   function cycleOf(key) { return byKey(CYCLES, key) || CYCLES[0]; }
 
@@ -901,7 +976,7 @@ input[type="date"] { min-width: 0; }
     var tx = txOfMonth(state.tx, ym);
 
     var txTotal = 0, bigTotal = 0;
-    var byPay = {}, byCat = {}, bigItems = [];
+    var byPay = {}, byCat = {}, byNoteMap = {}, bigItems = [];
     PAYS.forEach(function (p) { byPay[p.key] = 0; });
     CATS.forEach(function (c) { byCat[c.key] = 0; });
 
@@ -911,6 +986,11 @@ input[type="date"] { min-width: 0; }
       byPay[x.pay] = (byPay[x.pay] || 0) + amt;
       var ck = byKey(CATS, x.cat) ? x.cat : 'other';
       byCat[ck] += amt;
+      var label = displayNote(x);
+      var normKey = label.toLowerCase();
+      if (!byNoteMap[normKey]) byNoteMap[normKey] = { key: normKey, name: label, amount: 0, count: 0 };
+      byNoteMap[normKey].amount += amt;
+      byNoteMap[normKey].count += 1;
       if (x.big) {
         bigTotal += amt;
         bigItems.push(x);
@@ -925,6 +1005,9 @@ input[type="date"] { min-width: 0; }
       byPay[s.pay] = (byPay[s.pay] || 0) + s.share;
       byCat.sub += s.share;
     });
+    if (subTotal > 0) {
+      byNoteMap['__sub__'] = { key: '__sub__', name: '订阅均摊', amount: subTotal, count: subItems.length, isSub: true };
+    }
 
     bigItems.sort(function (a, b) { return Number(b.amount) - Number(a.amount); });
 
@@ -951,6 +1034,11 @@ input[type="date"] { min-width: 0; }
       return { key: c.key, name: c.name, icon: c.icon, amount: round2(byCat[c.key]) };
     }).filter(function (c) { return c.amount > 0; }).sort(function (a, b) { return b.amount - a.amount; });
 
+    var noteList = Object.keys(byNoteMap).map(function (k) {
+      var it = byNoteMap[k];
+      return { key: it.key, name: it.name, amount: round2(it.amount), count: it.count, isSub: !!it.isSub };
+    }).filter(function (n) { return n.amount > 0; }).sort(function (a, b) { return b.amount - a.amount; });
+
     var payList = PAYS.map(function (p) {
       return { key: p.key, name: p.name, short: p.short, color: p.color, amount: round2(byPay[p.key] || 0) };
     }).sort(function (a, b) { return b.amount - a.amount; });
@@ -970,40 +1058,9 @@ input[type="date"] { min-width: 0; }
       anomalies.push({
         kind: 'big',
         title: '大额支出占了这个月的 ' + Math.round(pct(bigTotal, total)) + '%',
-        text: '单笔最大是 ' + (topBig.note || catOf(topBig.cat).name) + ' ¥' + money(topBig.amount) + '，其余日常花费 ¥' + money(txTotal - bigTotal) + '。'
+        text: '单笔最大是 ' + displayNote(topBig) + ' ¥' + money(topBig.amount) + '，其余日常花费 ¥' + money(txTotal - bigTotal) + '。'
       });
     }
-    (function () {
-      /* 分类突增：拿历史月份分类均值对比 */
-      var cats = {};
-      for (var i = 1; i <= 3; i++) {
-        var pm = ymAdd(ym, -i);
-        txOfMonth(state.tx, pm).forEach(function (x) {
-          var ck = byKey(CATS, x.cat) ? x.cat : 'other';
-          cats[ck] = (cats[ck] || 0) + (Number(x.amount) || 0);
-        });
-      }
-      var best = null;
-      catList.forEach(function (c) {
-        if (c.key === 'sub') return;
-        var avg = (cats[c.key] || 0) / 3;
-        var spike = avg > 0 && c.amount > 300 && c.amount > avg * 2;
-        var fresh = avg < 1 && c.amount >= 500;
-        if (!spike && !fresh) return;
-        var gap = c.amount - avg;
-        if (!best || gap > best.gap) best = { c: c, avg: avg, gap: gap, fresh: fresh };
-      });
-      if (best) {
-        anomalies.push({
-          kind: 'cat',
-          title: best.fresh
-            ? '这个月第一次在「' + best.c.name + '」上花大钱'
-            : best.c.name + '是平时的 ' + (Math.round(best.c.amount / best.avg * 10) / 10) + ' 倍',
-          text: '这个月 ¥' + money(best.c.amount) +
-            (best.fresh ? '，前三个月基本没在这一类上花钱。' : '，前三个月平均每月 ¥' + money(best.avg) + '。')
-        });
-      }
-    })();
 
     var stats = {
       ym: ym,
@@ -1022,9 +1079,10 @@ input[type="date"] { min-width: 0; }
       deltaPct: deltaPct,
       byPay: payList,
       byCat: catList,
+      byNote: noteList,
       subItems: subItems,
       bigItems: bigItems.map(function (x) {
-        return { id: x.id, date: x.date, note: x.note || '', cat: x.cat, pay: x.pay, amount: round2(x.amount) };
+        return { id: x.id, date: x.date, note: displayNote(x), cat: x.cat, pay: x.pay, amount: round2(x.amount) };
       }),
       anomalies: anomalies,
       tx: tx.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; })
@@ -1070,8 +1128,9 @@ input[type="date"] { min-width: 0; }
       if (ps.length) out.push('支付方式：' + ps.join('、') + '。');
     }
 
-    if (s.byCat.length) {
-      var cs = s.byCat.slice(0, 3).map(function (c) {
+    var topItems = (s.byNote && s.byNote.length) ? s.byNote : s.byCat;
+    if (topItems && topItems.length) {
+      var cs = topItems.slice(0, 3).map(function (c) {
         return c.name + ' ¥' + money(c.amount);
       });
       out.push('花得最多的是' + cs.join('、') + '。');
@@ -1198,11 +1257,9 @@ input[type="date"] { min-width: 0; }
         var note = (m[1] || m[4] || '').trim();
         var amt = round2(Number(m[2] || m[3]));
         if (!amt || amt <= 0) continue;
-        var cat = guessCategory(note);
         items.push({
-          note: note || catOf(cat).name,
+          note: note || '未备注',
           amount: amt,
-          cat: cat,
           pay: pay,
           big: amt >= bigThreshold
         });
@@ -1211,9 +1268,8 @@ input[type="date"] { min-width: 0; }
         var solo = round2(Number(seg));
         if (solo > 0) {
           items.push({
-            note: '其他支出',
+            note: '未备注',
             amount: solo,
-            cat: 'other',
             pay: pay,
             big: solo >= bigThreshold
           });
@@ -1299,7 +1355,7 @@ input[type="date"] { min-width: 0; }
 
   return {
     PAYS: PAYS, CATS: CATS, CYCLES: CYCLES,
-    payOf: payOf, catOf: catOf, cycleOf: cycleOf,
+    payOf: payOf, catOf: catOf, cycleOf: cycleOf, displayNote: displayNote,
     ymd: ymd, parseYMD: parseYMD, todayStr: todayStr, addDays: addDays,
     addMonthsClamped: addMonthsClamped, diffDays: diffDays,
     ymOf: ymOf, ymAdd: ymAdd, ymLabel: ymLabel, ymShort: ymShort,
@@ -1365,14 +1421,14 @@ input[type="date"] { min-width: 0; }
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + inner + '</svg>';
   }
 
-  function catIcon(catKey, note) {
+  function noteIcon(note, isSub) {
+    if (isSub) return iconSvg('sub');
     var n = String(note || '');
-    if (catKey === 'food') {
-      if (/KFC|kfc|肯德基|薯条|麦当劳|炸鸡|汉堡/.test(n)) return iconSvg('fries');
-      if (/奶茶|咖啡|瑞幸|星巴克|茶|饮料|果汁/.test(n)) return iconSvg('drink');
-      if (/零食|糖|饼干|薯片|巧克力|面包|蛋糕/.test(n)) return iconSvg('snack');
-    }
-    return iconSvg(catKey);
+    if (/KFC|kfc|肯德基|薯条|麦当劳|炸鸡|汉堡/.test(n)) return iconSvg('fries');
+    if (/奶茶|咖啡|瑞幸|星巴克|茶|饮料|果汁/.test(n)) return iconSvg('drink');
+    if (/零食|糖|饼干|薯片|巧克力|面包|蛋糕/.test(n)) return iconSvg('snack');
+    var key = J.guessCategory(n);
+    return iconSvg(key);
   }
 
   function shortDayHead(dateStr) {
@@ -1611,12 +1667,6 @@ input[type="date"] { min-width: 0; }
       }
       return;
     }
-    if (r.name === 'month') {
-      var saved = state.summaries[r.ym];
-      var st = saved ? saved.stats : J.monthStats(state, r.ym);
-      box.innerHTML = '<div class="top-meta">' + J.ymLabel(r.ym) + '<b>¥' + J.money(st.total) + '</b></div>';
-      return;
-    }
     if (r.name === 'add') {
       box.innerHTML = '<div class="top-meta">' + J.ymLabel(J.ymOf(J.todayStr())) + '</div>';
       return;
@@ -1724,7 +1774,7 @@ input[type="date"] { min-width: 0; }
       var sum = items.reduce(function (a, b) { return a + b.amount; }, 0);
       prev.textContent = items.length > 1
         ? '将拆为 ' + items.length + ' 笔 · 共 ¥' + J.money(sum) + '（' + items.map(function (x) { return x.note + ' ¥' + J.moneyShort(x.amount); }).join(' / ') + '）'
-        : '识别：' + items[0].note + ' · ' + J.catOf(items[0].cat).name + ' · ¥' + J.money(items[0].amount);
+        : '识别：' + items[0].note + ' · ¥' + J.money(items[0].amount);
       prev.classList.remove('empty');
     }
 
@@ -1750,7 +1800,6 @@ input[type="date"] { min-width: 0; }
           id: J.uid() + idx,
           date: date,
           amount: it.amount,
-          cat: it.cat,
           pay: it.pay,
           note: it.note,
           big: !!it.big,
@@ -1808,19 +1857,18 @@ input[type="date"] { min-width: 0; }
         '<input id="txAmount" class="amount-input" type="text" inputmode="decimal" placeholder="0.00" autocomplete="off" maxlength="10">' +
       '</div>' +
       '<div class="field">' +
-        '<div class="flabel">花在哪</div>' +
-        '<div class="chips" id="txCats">' + catsHtml(ui.cat, 'tx', false) + '</div>' +
+        '<div class="flabel">备注</div>' +
+        '<div class="fbox"><input id="txNote" placeholder="例如：KFC、午饭、地铁" maxlength="40" autocomplete="off"></div>' +
       '</div>' +
       '<div class="field">' +
         '<div class="flabel">支付方式</div>' +
         '<div class="pays" id="txPays">' + paysHtml(ui.pay, 'tx') + '</div>' +
       '</div>' +
-      '<div class="field-row">' +
+      '<div class="field">' +
         '<label class="fbox"><span>日期</span><input id="txDate" type="date" value="' + today + '"></label>' +
-        '<label class="fbox"><span>备注</span><input id="txNote" placeholder="选填" maxlength="40"></label>' +
       '</div>' +
       '<div class="switch-row">' +
-        '<div class="sw-text"><b>特别支出 / 大额</b><small>超过 ¥' + th + ' 自动勾上，月总结里单独列出</small></div>' +
+        '<div class="sw-text"><b>特别支出 / 大额</b><small>超过 ¥' + th + ' 自动勾上，月统计里单独列出</small></div>' +
         '<button type="button" class="switch" id="txBig" aria-pressed="false"><i></i></button>' +
       '</div>' +
       '<button type="button" class="primary" id="txSave">记下这笔</button>';
@@ -1870,13 +1918,13 @@ input[type="date"] { min-width: 0; }
   }
 
   function rowHtml(t, noAct, showPay) {
-    var c = J.catOf(t.cat);
+    var label = J.displayNote(t);
     var p = J.payOf(t.pay);
     return '<button type="button" class="row"' + (noAct ? '' : ' data-act="open-tx" data-id="' + esc(t.id) + '"') + '>' +
-      '<span class="cat-ico">' + catIcon(t.cat, t.note) + '</span>' +
+      '<span class="cat-ico">' + noteIcon(label) + '</span>' +
       '<div class="row-main">' +
-        '<span class="row-title">' + esc(t.note || c.name) + '</span>' +
-        '<span class="row-cat">' + c.name + (showPay ? ' · ' + esc(p.short) : '') + '</span>' +
+        '<span class="row-title">' + esc(label) + '</span>' +
+        (showPay ? '<span class="row-cat">' + esc(p.short) + '</span>' : '') +
         (t.big ? '<span class="badge">大额</span>' : '') +
       '</div>' +
       '<span class="row-amt">¥' + J.money(t.amount) + '</span>' +
@@ -1921,24 +1969,22 @@ input[type="date"] { min-width: 0; }
       if (!amt) { toast('先填金额'); amount.focus(); return; }
       var date = $('#txDate').value;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = J.todayStr();
-      var cat = getChoice(root, 'tx', 'cat') || 'food';
       var pay = getChoice(root, 'tx', 'pay') || 'alipay';
+      var note = ($('#txNote').value || '').trim() || '未备注';
       state.tx.push({
         id: J.uid(),
         date: date,
         amount: amt,
-        cat: cat,
         pay: pay,
-        note: ($('#txNote').value || '').trim(),
+        note: note,
         big: big.classList.contains('on'),
         at: Date.now()
       });
-      ui.cat = cat;
       ui.pay = pay;
       ui.lastDate = date;
       ui.listYM = J.ymOf(date);
       save();
-      toast('记下了 ¥' + J.money(amt));
+      toast('记下了 ' + note + ' ¥' + J.money(amt));
       render();
     });
 
@@ -2108,7 +2154,7 @@ input[type="date"] { min-width: 0; }
     '</div>';
   }
 
-  /* ================= 总结列表 ================= */
+  /* ================= 统计总览（#/summary） ================= */
 
   function viewSummary() {
     var today = J.todayStr();
@@ -2119,42 +2165,75 @@ input[type="date"] { min-width: 0; }
 
     var year = cur.slice(0, 4);
     var yearTotal = 0, yearCount = 0;
+    var statsByYM = {};
     months.forEach(function (ym) {
-      if (ym.slice(0, 4) !== year) return;
-      var st = J.monthStats(state, ym);
-      yearTotal += st.total;
-      yearCount++;
+      var saved = state.summaries[ym];
+      var st = saved ? saved.stats : J.monthStats(state, ym);
+      statsByYM[ym] = st;
+      if (ym.slice(0, 4) === year) {
+        yearTotal += st.total;
+        yearCount++;
+      }
     });
+    var yearAvg = yearCount > 0 ? J.round2(yearTotal / yearCount) : 0;
+
+    // 近 6 个月趋势柱状图（按时间正序）
+    var trendYMs = [];
+    for (var i = 5; i >= 0; i--) trendYMs.push(J.ymAdd(cur, -i));
+    var trendData = trendYMs.map(function (ym) {
+      var st = statsByYM[ym] || J.monthStats(state, ym);
+      return { ym: ym, total: st.total, label: J.ymShort(ym) };
+    });
+    var maxTrend = Math.max.apply(null, trendData.map(function (d) { return d.total; }).concat([1]));
+    var trendBars = trendData.map(function (d) {
+      var h = d.total > 0 ? Math.max(8, Math.round((d.total / maxTrend) * 100)) : 5;
+      var valText = d.total >= 1000 ? (d.total / 1000).toFixed(1) + 'k' : (d.total > 0 ? String(Math.round(d.total)) : '0');
+      return '<a class="trend-col' + (d.ym === cur ? ' cur' : '') + '" href="#/month/' + d.ym + '">' +
+        '<span class="trend-val">' + valText + '</span>' +
+        '<div class="trend-bar-track"><i class="trend-bar" style="height:' + h + '%"></i></div>' +
+        '<span class="trend-m">' + d.label + '</span>' +
+      '</a>';
+    }).join('');
 
     var cards = months.map(function (ym) {
       var saved = state.summaries[ym];
-      var st = saved ? saved.stats : J.monthStats(state, ym);
+      var st = statsByYM[ym];
       var isCur = ym === cur;
       var status = isCur ? '本月进行中' : (saved ? '已保存' : '待生成');
       var cls = isCur ? 'pending' : (saved ? 'saved' : 'pending');
+      var dailyOnly = Math.max(0, J.round2((st.txTotal || 0) - (st.bigTotal || 0)));
       return '<a class="mcard" href="#/month/' + ym + '">' +
         '<div class="mcard-l">' +
           '<b>' + J.ymLabel(ym) + '</b>' +
-          '<small class="' + cls + '">' + status + (saved && !isCur ? ' · ' + (saved.at || '').slice(0, 10) + ' 生成' : '') + '</small>' +
+          '<small class="' + cls + '">' + status + '</small>' +
         '</div>' +
         '<div class="mcard-r">' +
           '<b>¥' + J.money(st.total) + '</b>' +
-          '<small>日常 ' + J.moneyShort(st.txTotal) + ' · 订阅 ' + J.moneyShort(st.subTotal) + ' · 大额 ' + J.moneyShort(st.bigTotal) + '</small>' +
+          '<small>日常 ' + J.moneyShort(dailyOnly) + ' · 订阅 ' + J.moneyShort(st.subTotal) + (st.bigTotal ? ' · 大额 ' + J.moneyShort(st.bigTotal) : '') + '</small>' +
         '</div>' +
+        '<span class="mcard-arrow">›</span>' +
       '</a>';
     }).join('');
 
     return '<div class="screen">' +
-      '<div class="yeartotal"><b>¥' + J.money(yearTotal) + '</b><span>' + year + ' 年 · ' + yearCount + ' 个月</span></div>' +
+      '<div class="stat-hero">' +
+        '<div class="stat-hero-label">' + year + ' 年累计支出</div>' +
+        '<div class="stat-hero-num">¥' + J.money(yearTotal) + '</div>' +
+        '<div class="stat-hero-sub">共 ' + yearCount + ' 个月 · 月均 ¥' + J.money(yearAvg) + '</div>' +
+      '</div>' +
+      '<div class="trend-wrap">' +
+        '<div class="trend-head"><span>近 6 个月趋势</span><span>点击月份看详情</span></div>' +
+        '<div class="trend-bars">' + trendBars + '</div>' +
+      '</div>' +
       cards +
     '</div>';
   }
 
-  /* ================= 月度总结页 ================= */
+  /* ================= 月度统计页（#/month/YYYY-MM） ================= */
 
   function viewMonth(ym) {
     var saved = state.summaries[ym];
-    var live = saved ? null : J.monthStats(state, ym);
+    var live = J.monthStats(state, ym);
     var st = saved ? saved.stats : live;
     var text = saved ? saved.text : live.text;
     var sig = J.signature(state, ym);
@@ -2162,40 +2241,48 @@ input[type="date"] { min-width: 0; }
     var cur = J.ymOf(J.todayStr());
     ui.monthYM = ym;
 
-    if (!st || (!st.total && !st.txCount && !st.subItems.length)) {
+    if (!st || (!st.total && !st.txCount && !(st.subItems && st.subItems.length))) {
       return '<div class="screen">' +
         '<div class="pagehead">' + backBtn('#/summary') + '<h2>' + J.ymLabel(ym) + '</h2></div>' +
-        '<div class="empty"><span class="eico">📄</span><p>这个月没有支出记录。</p>' +
-        '<a class="primary sm" href="#/add" style="display:block;line-height:46px;text-decoration:none;text-align:center;max-width:220px;margin:0 auto">去记一笔</a></div>' +
+        '<div class="empty"><p>这个月没有支出记录。</p>' +
+        '<a class="primary sm" href="#/home" style="display:block;line-height:42px;text-decoration:none;text-align:center;max-width:200px;margin:0 auto">去记一笔</a></div>' +
       '</div>';
     }
 
-    var maxPay = Math.max.apply(null, st.byPay.map(function (p) { return p.amount; }).concat([1]));
-    var maxCat = Math.max.apply(null, st.byCat.map(function (c) { return c.amount; }).concat([1]));
+    var dailyOnly = Math.max(0, J.round2((st.txTotal || 0) - (st.bigTotal || 0)));
+    var noteList = (st.byNote && st.byNote.length) ? st.byNote : live.byNote;
+    var maxPay = Math.max.apply(null, (st.byPay || []).map(function (p) { return p.amount; }).concat([1]));
+    var maxNote = Math.max.apply(null, (noteList || []).map(function (n) { return n.amount; }).concat([1]));
 
-    var payBars = st.byPay.filter(function (p) { return p.amount > 0; }).map(function (p) {
+    var dailyPct = st.total > 0 ? Math.round((dailyOnly / st.total) * 1000) / 10 : 0;
+    var subPct = st.total > 0 ? Math.round((st.subTotal / st.total) * 1000) / 10 : 0;
+    var bigPct = st.total > 0 ? Math.max(0, Math.round((100 - dailyPct - subPct) * 10) / 10) : 0;
+
+    var noteBars = (noteList || []).slice(0, 6).map(function (n) {
+      return '<div class="barline">' +
+        '<div class="bar-top"><b>' + noteIcon(n.name, n.isSub) + esc(n.name) +
+          (n.count > 1 ? '<span class="bar-sub">' + n.count + '笔</span>' : '') +
+        '</b><span>¥' + J.money(n.amount) + ' · ' + pctText(n.amount, st.total) + '%</span></div>' +
+        '<div class="bar"><i style="width:' + Math.max(4, n.amount / maxNote * 100) + '%"></i></div>' +
+      '</div>';
+    }).join('');
+
+    var payBars = (st.byPay || []).filter(function (p) { return p.amount > 0; }).map(function (p) {
       return '<div class="barline">' +
         '<div class="bar-top"><b>' + payDot(p.key) + esc(p.name) + '</b><span>¥' + J.money(p.amount) + ' · ' + pctText(p.amount, st.total) + '%</span></div>' +
-        '<div class="bar"><i style="width:' + Math.max(3, p.amount / maxPay * 100) + '%;background:' + p.color + '"></i></div>' +
+        '<div class="bar"><i style="width:' + Math.max(4, p.amount / maxPay * 100) + '%;opacity:.78"></i></div>' +
       '</div>';
     }).join('');
 
-    var catBars = st.byCat.slice(0, 6).map(function (c) {
-      return '<div class="barline">' +
-        '<div class="bar-top"><b>' + iconSvg(c.key) + esc(c.name) + '</b><span>¥' + J.money(c.amount) + ' · ' + pctText(c.amount, st.total) + '%</span></div>' +
-        '<div class="bar"><i style="width:' + Math.max(3, c.amount / maxCat * 100) + '%"></i></div>' +
-      '</div>';
-    }).join('');
-
-    var bigRows = st.bigItems.map(function (b) {
+    var bigRows = (st.bigItems || []).map(function (b) {
       return '<div class="minirow">' +
-        '<span class="n">' + esc(b.note || J.catOf(b.cat).name) + '</span>' +
+        '<span class="n">' + esc(J.displayNote(b)) + '</span>' +
         '<span class="d">' + dayLabel(b.date) + ' · ' + esc(J.payOf(b.pay).short) + '</span>' +
         '<span class="v">¥' + J.money(b.amount) + '</span>' +
       '</div>';
     }).join('');
 
-    var subRows = st.subItems.map(function (s) {
+    var subRows = (st.subItems || []).map(function (s) {
       return '<div class="minirow">' +
         '<span class="n">' + esc(s.name) + (s.charge ? ' <span class="badge" style="background:var(--accent-soft);color:var(--accent)">本月扣款</span>' : '') + '</span>' +
         '<span class="d">' + esc(s.cycleName) + ' ¥' + J.money(s.amount) + '</span>' +
@@ -2203,47 +2290,61 @@ input[type="date"] { min-width: 0; }
       '</div>';
     }).join('');
 
-    var anoms = st.anomalies.length
-      ? st.anomalies.map(function (a) {
-          return '<div class="anom"><b>' + esc(a.title) + '</b><p>' + esc(a.text) + '</p></div>';
-        }).join('')
-      : (st.prevAvg > 0 ? '<div class="anom calm"><b>没有异常</b><p>和近 ' + st.prevCount + ' 个月的平均（¥' + J.money(st.prevAvg) + '）差不多。</p></div>' : '');
+    var anoms = (st.anomalies || []).filter(function (a) { return a.kind !== 'cat'; }).map(function (a) {
+      return '<div class="anom"><b>' + esc(a.title) + '</b><p>' + esc(a.text) + '</p></div>';
+    }).join('');
+
+    var deltaStr = st.prevAvg > 0
+      ? ' · 较近 ' + st.prevCount + ' 月' + (st.deltaPct > 0 ? '高 ' + st.deltaPct + '%' : st.deltaPct < 0 ? '低 ' + Math.abs(st.deltaPct) + '%' : '持平')
+      : '';
 
     var cashIn = st.txTotal;
     var cashOut = Math.round((st.txTotal + st.chargedTotal) * 100) / 100;
 
+    var statusHtml = ym === cur
+      ? '<span class="status-pill pending">进行中</span>'
+      : (saved ? '<span class="status-pill">已封存</span>' : '<span class="status-pill pending">待封存</span>');
+
     var savedNote = saved
-      ? '<div class="saved-note"><span class="dot2"></span>已保存于 ' + esc((saved.at || '').slice(0, 16).replace('T', ' ')) + (stale ? ' · 账本后有改动，可重新生成' : '') + '</div>'
-      : '<div class="saved-note"><span class="dot2" style="background:var(--warn)"></span>还没保存，点下面按钮封存这一页</div>';
+      ? '<div class="saved-note"><span class="dot2"></span>已保存于 ' + esc((saved.at || '').slice(0, 16).replace('T', ' ')) + (stale ? ' · 账本有变动，可重新生成' : '') + '</div>'
+      : '<div class="saved-note"><span class="dot2" style="background:var(--warn)"></span>尚未封存，可点下方保存快照</div>';
 
     return '<div class="screen">' +
-      '<div class="pagehead">' + backBtn('#/summary') + '<h2>' + J.ymLabel(ym) + (ym === cur ? ' · 进行中' : '') + '</h2></div>' +
+      '<div class="pagehead">' +
+        backBtn('#/summary') +
+        '<h2>' + J.ymLabel(ym) + statusHtml + '</h2>' +
+        '<button type="button" class="head-act" data-act="copy-summary">复制</button>' +
+      '</div>' +
       '<div class="big-total">' +
         '<small>当月总支出（含订阅均摊）</small>' +
         '<b>¥' + J.money(st.total) + '</b>' +
-        '<em>日均 ¥' + J.money(st.daily) + ' · ' + st.txCount + ' 笔流水</em>' +
+        '<em>日均 ¥' + J.money(st.daily) + ' · ' + st.txCount + ' 笔流水' + deltaStr + '</em>' +
       '</div>' +
       '<div class="split3">' +
-        '<div><small>日常</small><b>¥' + J.moneyShort(st.txTotal - st.bigTotal) + '</b></div>' +
-        '<div><small>订阅均摊</small><b>¥' + J.moneyShort(st.subTotal) + '</b></div>' +
-        '<div><small>大额特别</small><b class="w">¥' + J.moneyShort(st.bigTotal) + '</b></div>' +
+        '<div><small><i class="sdot" style="background:var(--accent)"></i>日常</small><b>¥' + J.moneyShort(dailyOnly) + '</b></div>' +
+        '<div><small><i class="sdot" style="background:var(--muted)"></i>订阅均摊</small><b>¥' + J.moneyShort(st.subTotal) + '</b></div>' +
+        '<div><small><i class="sdot" style="background:var(--warn)"></i>大额特别</small><b class="w">¥' + J.moneyShort(st.bigTotal) + '</b></div>' +
+      '</div>' +
+      '<div class="stack-bar">' +
+        (dailyPct > 0 ? '<i style="width:' + dailyPct + '%;background:var(--accent)"></i>' : '') +
+        (subPct > 0 ? '<i style="width:' + subPct + '%;background:var(--muted)"></i>' : '') +
+        (bigPct > 0 ? '<i style="width:' + bigPct + '%;background:var(--warn)"></i>' : '') +
       '</div>' +
       anoms +
-      '<div class="section-block"><h3>本月总结</h3><p class="summary-text">' + esc(text) + '</p>' + savedNote +
-        '<div class="btn-row">' +
-          '<button class="primary sm" data-act="save-summary">' + (saved ? '重新生成' : '保存这一页') + '</button>' +
-          '<button class="primary sm ghost" data-act="copy-summary">复制文字</button>' +
-        '</div>' +
-      '</div>' +
-      '<div class="section-block"><h3>支付方式 <span>合计 ¥' + J.money(st.total) + '</span></h3>' + payBars + '</div>' +
-      '<div class="section-block"><h3>花在哪 <span>前 6 类</span></h3>' + catBars + '</div>' +
-      '<div class="section-block"><h3>大额 / 特别支出 <span>' + st.bigItems.length + ' 笔</span></h3>' +
-        (bigRows || '<div class="tip" style="margin:0">这个月没有大额支出。</div>') + '</div>' +
+      (noteBars ? '<div class="section-block"><h3>支出排行 <span>按备注 · 前 6 项</span></h3>' + noteBars + '</div>' : '') +
+      (payBars ? '<div class="section-block"><h3>支付方式 <span>合计 ¥' + J.money(st.total) + '</span></h3>' + payBars + '</div>' : '') +
+      (bigRows ? '<div class="section-block"><h3>大额 / 特别支出 <span>' + st.bigItems.length + ' 笔</span></h3>' + bigRows + '</div>' : '') +
       (subRows ? '<div class="section-block"><h3>订阅均摊 <span>共 ¥' + J.money(st.subTotal) + '</span></h3>' + subRows + '</div>' : '') +
       '<div class="section-block"><h3>现金流 <span>实际扣款</span></h3>' +
         '<div class="minirow"><span class="n">日常 + 大额支出</span><span class="v">¥' + J.money(cashIn) + '</span></div>' +
         '<div class="minirow"><span class="n">订阅实际扣款</span><span class="v">¥' + J.money(st.chargedTotal) + '</span></div>' +
         '<div class="minirow"><span class="n">合计从账户支出</span><span class="v">¥' + J.money(cashOut) + '</span></div>' +
+      '</div>' +
+      '<div class="summary-box"><h3>月度总结</h3><p class="summary-text">' + esc(text) + '</p>' + savedNote +
+        '<div class="btn-row">' +
+          '<button class="primary sm" data-act="save-summary">' + (saved ? '重新生成' : '保存这一页') + '</button>' +
+          '<button class="primary sm ghost" data-act="copy-summary">复制文字</button>' +
+        '</div>' +
       '</div>' +
     '</div>';
   }
@@ -2339,12 +2440,11 @@ input[type="date"] { min-width: 0; }
   }
 
   function exportCSV() {
-    var rows = [['日期', '分类', '备注', '金额', '支付方式', '大额']];
+    var rows = [['日期', '备注', '金额', '支付方式', '大额']];
     state.tx.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (t) {
       rows.push([
         t.date,
-        J.catOf(t.cat).name,
-        t.note || '',
+        J.displayNote(t),
         t.amount.toFixed(2),
         J.payOf(t.pay).name,
         t.big ? '是' : ''
@@ -2420,19 +2520,17 @@ input[type="date"] { min-width: 0; }
   function openTxSheet(id) {
     var t = state.tx.filter(function (x) { return x.id === id; })[0];
     if (!t) return;
+    var curNote = J.displayNote(t);
     var mask = openMask(
       '<div class="handle"></div>' +
       '<h3>改这笔</h3>' +
-      '<p class="sub">' + t.date + ' · ' + J.catOf(t.cat).name + '</p>' +
+      '<p class="sub">' + t.date + ' · ' + esc(J.payOf(t.pay).name) + '</p>' +
       '<div class="amount-box"><span class="cny">¥</span>' +
         '<input id="shAmount" class="amount-input" type="text" inputmode="decimal" value="' + t.amount.toFixed(2) + '"></div>' +
-      '<div class="field"><div class="flabel">花在哪</div><div class="chips">' + catsHtml(t.cat, 'shtx', false) + '</div></div>' +
+      '<div class="field"><div class="flabel">备注</div><div class="fbox"><input id="shNote" maxlength="40" placeholder="例如：KFC、午饭" value="' + esc(curNote === '未备注' ? '' : curNote) + '"></div></div>' +
       '<div class="field"><div class="flabel">支付方式</div><div class="pays">' + paysHtml(t.pay, 'shtx') + '</div></div>' +
-      '<div class="field-row">' +
-        '<label class="fbox"><span>日期</span><input id="shDate" type="date" value="' + t.date + '"></label>' +
-        '<label class="fbox"><span>备注</span><input id="shNote" maxlength="40" value="' + esc(t.note || '') + '"></label>' +
-      '</div>' +
-      '<div class="switch-row"><div class="sw-text"><b>特别支出 / 大额</b><small>在月总结里单独列出</small></div>' +
+      '<div class="field"><label class="fbox"><span>日期</span><input id="shDate" type="date" value="' + t.date + '"></label></div>' +
+      '<div class="switch-row"><div class="sw-text"><b>特别支出 / 大额</b><small>在月统计里单独列出</small></div>' +
         '<button type="button" class="switch' + (t.big ? ' on' : '') + '" id="shBig"><i></i></button></div>' +
       '<button class="primary" id="shSave">保存修改</button>' +
       '<button class="primary warn sm" id="shDel">删掉这笔</button>'
@@ -2444,10 +2542,9 @@ input[type="date"] { min-width: 0; }
       var amt = parseAmount($('#shAmount', mask).value);
       if (!amt) { toast('金额不能为空'); return; }
       t.amount = amt;
-      t.cat = getChoice(mask, 'shtx', 'cat') || t.cat;
       t.pay = getChoice(mask, 'shtx', 'pay') || t.pay;
       t.date = $('#shDate', mask).value || t.date;
-      t.note = ($('#shNote', mask).value || '').trim();
+      t.note = ($('#shNote', mask).value || '').trim() || '未备注';
       t.big = big.classList.contains('on');
       ui.listYM = J.ymOf(t.date);
       save();

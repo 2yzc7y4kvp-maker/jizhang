@@ -47,14 +47,14 @@
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + inner + '</svg>';
   }
 
-  function catIcon(catKey, note) {
+  function noteIcon(note, isSub) {
+    if (isSub) return iconSvg('sub');
     var n = String(note || '');
-    if (catKey === 'food') {
-      if (/KFC|kfc|肯德基|薯条|麦当劳|炸鸡|汉堡/.test(n)) return iconSvg('fries');
-      if (/奶茶|咖啡|瑞幸|星巴克|茶|饮料|果汁/.test(n)) return iconSvg('drink');
-      if (/零食|糖|饼干|薯片|巧克力|面包|蛋糕/.test(n)) return iconSvg('snack');
-    }
-    return iconSvg(catKey);
+    if (/KFC|kfc|肯德基|薯条|麦当劳|炸鸡|汉堡/.test(n)) return iconSvg('fries');
+    if (/奶茶|咖啡|瑞幸|星巴克|茶|饮料|果汁/.test(n)) return iconSvg('drink');
+    if (/零食|糖|饼干|薯片|巧克力|面包|蛋糕/.test(n)) return iconSvg('snack');
+    var key = J.guessCategory(n);
+    return iconSvg(key);
   }
 
   function shortDayHead(dateStr) {
@@ -293,12 +293,6 @@
       }
       return;
     }
-    if (r.name === 'month') {
-      var saved = state.summaries[r.ym];
-      var st = saved ? saved.stats : J.monthStats(state, r.ym);
-      box.innerHTML = '<div class="top-meta">' + J.ymLabel(r.ym) + '<b>¥' + J.money(st.total) + '</b></div>';
-      return;
-    }
     if (r.name === 'add') {
       box.innerHTML = '<div class="top-meta">' + J.ymLabel(J.ymOf(J.todayStr())) + '</div>';
       return;
@@ -406,7 +400,7 @@
       var sum = items.reduce(function (a, b) { return a + b.amount; }, 0);
       prev.textContent = items.length > 1
         ? '将拆为 ' + items.length + ' 笔 · 共 ¥' + J.money(sum) + '（' + items.map(function (x) { return x.note + ' ¥' + J.moneyShort(x.amount); }).join(' / ') + '）'
-        : '识别：' + items[0].note + ' · ' + J.catOf(items[0].cat).name + ' · ¥' + J.money(items[0].amount);
+        : '识别：' + items[0].note + ' · ¥' + J.money(items[0].amount);
       prev.classList.remove('empty');
     }
 
@@ -432,7 +426,6 @@
           id: J.uid() + idx,
           date: date,
           amount: it.amount,
-          cat: it.cat,
           pay: it.pay,
           note: it.note,
           big: !!it.big,
@@ -490,19 +483,18 @@
         '<input id="txAmount" class="amount-input" type="text" inputmode="decimal" placeholder="0.00" autocomplete="off" maxlength="10">' +
       '</div>' +
       '<div class="field">' +
-        '<div class="flabel">花在哪</div>' +
-        '<div class="chips" id="txCats">' + catsHtml(ui.cat, 'tx', false) + '</div>' +
+        '<div class="flabel">备注</div>' +
+        '<div class="fbox"><input id="txNote" placeholder="例如：KFC、午饭、地铁" maxlength="40" autocomplete="off"></div>' +
       '</div>' +
       '<div class="field">' +
         '<div class="flabel">支付方式</div>' +
         '<div class="pays" id="txPays">' + paysHtml(ui.pay, 'tx') + '</div>' +
       '</div>' +
-      '<div class="field-row">' +
+      '<div class="field">' +
         '<label class="fbox"><span>日期</span><input id="txDate" type="date" value="' + today + '"></label>' +
-        '<label class="fbox"><span>备注</span><input id="txNote" placeholder="选填" maxlength="40"></label>' +
       '</div>' +
       '<div class="switch-row">' +
-        '<div class="sw-text"><b>特别支出 / 大额</b><small>超过 ¥' + th + ' 自动勾上，月总结里单独列出</small></div>' +
+        '<div class="sw-text"><b>特别支出 / 大额</b><small>超过 ¥' + th + ' 自动勾上，月统计里单独列出</small></div>' +
         '<button type="button" class="switch" id="txBig" aria-pressed="false"><i></i></button>' +
       '</div>' +
       '<button type="button" class="primary" id="txSave">记下这笔</button>';
@@ -552,13 +544,13 @@
   }
 
   function rowHtml(t, noAct, showPay) {
-    var c = J.catOf(t.cat);
+    var label = J.displayNote(t);
     var p = J.payOf(t.pay);
     return '<button type="button" class="row"' + (noAct ? '' : ' data-act="open-tx" data-id="' + esc(t.id) + '"') + '>' +
-      '<span class="cat-ico">' + catIcon(t.cat, t.note) + '</span>' +
+      '<span class="cat-ico">' + noteIcon(label) + '</span>' +
       '<div class="row-main">' +
-        '<span class="row-title">' + esc(t.note || c.name) + '</span>' +
-        '<span class="row-cat">' + c.name + (showPay ? ' · ' + esc(p.short) : '') + '</span>' +
+        '<span class="row-title">' + esc(label) + '</span>' +
+        (showPay ? '<span class="row-cat">' + esc(p.short) + '</span>' : '') +
         (t.big ? '<span class="badge">大额</span>' : '') +
       '</div>' +
       '<span class="row-amt">¥' + J.money(t.amount) + '</span>' +
@@ -603,24 +595,22 @@
       if (!amt) { toast('先填金额'); amount.focus(); return; }
       var date = $('#txDate').value;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = J.todayStr();
-      var cat = getChoice(root, 'tx', 'cat') || 'food';
       var pay = getChoice(root, 'tx', 'pay') || 'alipay';
+      var note = ($('#txNote').value || '').trim() || '未备注';
       state.tx.push({
         id: J.uid(),
         date: date,
         amount: amt,
-        cat: cat,
         pay: pay,
-        note: ($('#txNote').value || '').trim(),
+        note: note,
         big: big.classList.contains('on'),
         at: Date.now()
       });
-      ui.cat = cat;
       ui.pay = pay;
       ui.lastDate = date;
       ui.listYM = J.ymOf(date);
       save();
-      toast('记下了 ¥' + J.money(amt));
+      toast('记下了 ' + note + ' ¥' + J.money(amt));
       render();
     });
 
@@ -790,7 +780,7 @@
     '</div>';
   }
 
-  /* ================= 总结列表 ================= */
+  /* ================= 统计总览（#/summary） ================= */
 
   function viewSummary() {
     var today = J.todayStr();
@@ -801,42 +791,75 @@
 
     var year = cur.slice(0, 4);
     var yearTotal = 0, yearCount = 0;
+    var statsByYM = {};
     months.forEach(function (ym) {
-      if (ym.slice(0, 4) !== year) return;
-      var st = J.monthStats(state, ym);
-      yearTotal += st.total;
-      yearCount++;
+      var saved = state.summaries[ym];
+      var st = saved ? saved.stats : J.monthStats(state, ym);
+      statsByYM[ym] = st;
+      if (ym.slice(0, 4) === year) {
+        yearTotal += st.total;
+        yearCount++;
+      }
     });
+    var yearAvg = yearCount > 0 ? J.round2(yearTotal / yearCount) : 0;
+
+    // 近 6 个月趋势柱状图（按时间正序）
+    var trendYMs = [];
+    for (var i = 5; i >= 0; i--) trendYMs.push(J.ymAdd(cur, -i));
+    var trendData = trendYMs.map(function (ym) {
+      var st = statsByYM[ym] || J.monthStats(state, ym);
+      return { ym: ym, total: st.total, label: J.ymShort(ym) };
+    });
+    var maxTrend = Math.max.apply(null, trendData.map(function (d) { return d.total; }).concat([1]));
+    var trendBars = trendData.map(function (d) {
+      var h = d.total > 0 ? Math.max(8, Math.round((d.total / maxTrend) * 100)) : 5;
+      var valText = d.total >= 1000 ? (d.total / 1000).toFixed(1) + 'k' : (d.total > 0 ? String(Math.round(d.total)) : '0');
+      return '<a class="trend-col' + (d.ym === cur ? ' cur' : '') + '" href="#/month/' + d.ym + '">' +
+        '<span class="trend-val">' + valText + '</span>' +
+        '<div class="trend-bar-track"><i class="trend-bar" style="height:' + h + '%"></i></div>' +
+        '<span class="trend-m">' + d.label + '</span>' +
+      '</a>';
+    }).join('');
 
     var cards = months.map(function (ym) {
       var saved = state.summaries[ym];
-      var st = saved ? saved.stats : J.monthStats(state, ym);
+      var st = statsByYM[ym];
       var isCur = ym === cur;
       var status = isCur ? '本月进行中' : (saved ? '已保存' : '待生成');
       var cls = isCur ? 'pending' : (saved ? 'saved' : 'pending');
+      var dailyOnly = Math.max(0, J.round2((st.txTotal || 0) - (st.bigTotal || 0)));
       return '<a class="mcard" href="#/month/' + ym + '">' +
         '<div class="mcard-l">' +
           '<b>' + J.ymLabel(ym) + '</b>' +
-          '<small class="' + cls + '">' + status + (saved && !isCur ? ' · ' + (saved.at || '').slice(0, 10) + ' 生成' : '') + '</small>' +
+          '<small class="' + cls + '">' + status + '</small>' +
         '</div>' +
         '<div class="mcard-r">' +
           '<b>¥' + J.money(st.total) + '</b>' +
-          '<small>日常 ' + J.moneyShort(st.txTotal) + ' · 订阅 ' + J.moneyShort(st.subTotal) + ' · 大额 ' + J.moneyShort(st.bigTotal) + '</small>' +
+          '<small>日常 ' + J.moneyShort(dailyOnly) + ' · 订阅 ' + J.moneyShort(st.subTotal) + (st.bigTotal ? ' · 大额 ' + J.moneyShort(st.bigTotal) : '') + '</small>' +
         '</div>' +
+        '<span class="mcard-arrow">›</span>' +
       '</a>';
     }).join('');
 
     return '<div class="screen">' +
-      '<div class="yeartotal"><b>¥' + J.money(yearTotal) + '</b><span>' + year + ' 年 · ' + yearCount + ' 个月</span></div>' +
+      '<div class="stat-hero">' +
+        '<div class="stat-hero-label">' + year + ' 年累计支出</div>' +
+        '<div class="stat-hero-num">¥' + J.money(yearTotal) + '</div>' +
+        '<div class="stat-hero-sub">共 ' + yearCount + ' 个月 · 月均 ¥' + J.money(yearAvg) + '</div>' +
+      '</div>' +
+      '<div class="trend-wrap">' +
+        '<div class="trend-head"><span>近 6 个月趋势</span><span>点击月份看详情</span></div>' +
+        '<div class="trend-bars">' + trendBars + '</div>' +
+      '</div>' +
       cards +
     '</div>';
   }
 
-  /* ================= 月度总结页 ================= */
+  /* ================= 月度统计页（#/month/YYYY-MM） ================= */
 
   function viewMonth(ym) {
     var saved = state.summaries[ym];
-    var live = saved ? null : J.monthStats(state, ym);
+    var live = J.monthStats(state, ym);
     var st = saved ? saved.stats : live;
     var text = saved ? saved.text : live.text;
     var sig = J.signature(state, ym);
@@ -844,40 +867,48 @@
     var cur = J.ymOf(J.todayStr());
     ui.monthYM = ym;
 
-    if (!st || (!st.total && !st.txCount && !st.subItems.length)) {
+    if (!st || (!st.total && !st.txCount && !(st.subItems && st.subItems.length))) {
       return '<div class="screen">' +
         '<div class="pagehead">' + backBtn('#/summary') + '<h2>' + J.ymLabel(ym) + '</h2></div>' +
-        '<div class="empty"><span class="eico">📄</span><p>这个月没有支出记录。</p>' +
-        '<a class="primary sm" href="#/add" style="display:block;line-height:46px;text-decoration:none;text-align:center;max-width:220px;margin:0 auto">去记一笔</a></div>' +
+        '<div class="empty"><p>这个月没有支出记录。</p>' +
+        '<a class="primary sm" href="#/home" style="display:block;line-height:42px;text-decoration:none;text-align:center;max-width:200px;margin:0 auto">去记一笔</a></div>' +
       '</div>';
     }
 
-    var maxPay = Math.max.apply(null, st.byPay.map(function (p) { return p.amount; }).concat([1]));
-    var maxCat = Math.max.apply(null, st.byCat.map(function (c) { return c.amount; }).concat([1]));
+    var dailyOnly = Math.max(0, J.round2((st.txTotal || 0) - (st.bigTotal || 0)));
+    var noteList = (st.byNote && st.byNote.length) ? st.byNote : live.byNote;
+    var maxPay = Math.max.apply(null, (st.byPay || []).map(function (p) { return p.amount; }).concat([1]));
+    var maxNote = Math.max.apply(null, (noteList || []).map(function (n) { return n.amount; }).concat([1]));
 
-    var payBars = st.byPay.filter(function (p) { return p.amount > 0; }).map(function (p) {
+    var dailyPct = st.total > 0 ? Math.round((dailyOnly / st.total) * 1000) / 10 : 0;
+    var subPct = st.total > 0 ? Math.round((st.subTotal / st.total) * 1000) / 10 : 0;
+    var bigPct = st.total > 0 ? Math.max(0, Math.round((100 - dailyPct - subPct) * 10) / 10) : 0;
+
+    var noteBars = (noteList || []).slice(0, 6).map(function (n) {
+      return '<div class="barline">' +
+        '<div class="bar-top"><b>' + noteIcon(n.name, n.isSub) + esc(n.name) +
+          (n.count > 1 ? '<span class="bar-sub">' + n.count + '笔</span>' : '') +
+        '</b><span>¥' + J.money(n.amount) + ' · ' + pctText(n.amount, st.total) + '%</span></div>' +
+        '<div class="bar"><i style="width:' + Math.max(4, n.amount / maxNote * 100) + '%"></i></div>' +
+      '</div>';
+    }).join('');
+
+    var payBars = (st.byPay || []).filter(function (p) { return p.amount > 0; }).map(function (p) {
       return '<div class="barline">' +
         '<div class="bar-top"><b>' + payDot(p.key) + esc(p.name) + '</b><span>¥' + J.money(p.amount) + ' · ' + pctText(p.amount, st.total) + '%</span></div>' +
-        '<div class="bar"><i style="width:' + Math.max(3, p.amount / maxPay * 100) + '%;background:' + p.color + '"></i></div>' +
+        '<div class="bar"><i style="width:' + Math.max(4, p.amount / maxPay * 100) + '%;opacity:.78"></i></div>' +
       '</div>';
     }).join('');
 
-    var catBars = st.byCat.slice(0, 6).map(function (c) {
-      return '<div class="barline">' +
-        '<div class="bar-top"><b>' + iconSvg(c.key) + esc(c.name) + '</b><span>¥' + J.money(c.amount) + ' · ' + pctText(c.amount, st.total) + '%</span></div>' +
-        '<div class="bar"><i style="width:' + Math.max(3, c.amount / maxCat * 100) + '%"></i></div>' +
-      '</div>';
-    }).join('');
-
-    var bigRows = st.bigItems.map(function (b) {
+    var bigRows = (st.bigItems || []).map(function (b) {
       return '<div class="minirow">' +
-        '<span class="n">' + esc(b.note || J.catOf(b.cat).name) + '</span>' +
+        '<span class="n">' + esc(J.displayNote(b)) + '</span>' +
         '<span class="d">' + dayLabel(b.date) + ' · ' + esc(J.payOf(b.pay).short) + '</span>' +
         '<span class="v">¥' + J.money(b.amount) + '</span>' +
       '</div>';
     }).join('');
 
-    var subRows = st.subItems.map(function (s) {
+    var subRows = (st.subItems || []).map(function (s) {
       return '<div class="minirow">' +
         '<span class="n">' + esc(s.name) + (s.charge ? ' <span class="badge" style="background:var(--accent-soft);color:var(--accent)">本月扣款</span>' : '') + '</span>' +
         '<span class="d">' + esc(s.cycleName) + ' ¥' + J.money(s.amount) + '</span>' +
@@ -885,47 +916,61 @@
       '</div>';
     }).join('');
 
-    var anoms = st.anomalies.length
-      ? st.anomalies.map(function (a) {
-          return '<div class="anom"><b>' + esc(a.title) + '</b><p>' + esc(a.text) + '</p></div>';
-        }).join('')
-      : (st.prevAvg > 0 ? '<div class="anom calm"><b>没有异常</b><p>和近 ' + st.prevCount + ' 个月的平均（¥' + J.money(st.prevAvg) + '）差不多。</p></div>' : '');
+    var anoms = (st.anomalies || []).filter(function (a) { return a.kind !== 'cat'; }).map(function (a) {
+      return '<div class="anom"><b>' + esc(a.title) + '</b><p>' + esc(a.text) + '</p></div>';
+    }).join('');
+
+    var deltaStr = st.prevAvg > 0
+      ? ' · 较近 ' + st.prevCount + ' 月' + (st.deltaPct > 0 ? '高 ' + st.deltaPct + '%' : st.deltaPct < 0 ? '低 ' + Math.abs(st.deltaPct) + '%' : '持平')
+      : '';
 
     var cashIn = st.txTotal;
     var cashOut = Math.round((st.txTotal + st.chargedTotal) * 100) / 100;
 
+    var statusHtml = ym === cur
+      ? '<span class="status-pill pending">进行中</span>'
+      : (saved ? '<span class="status-pill">已封存</span>' : '<span class="status-pill pending">待封存</span>');
+
     var savedNote = saved
-      ? '<div class="saved-note"><span class="dot2"></span>已保存于 ' + esc((saved.at || '').slice(0, 16).replace('T', ' ')) + (stale ? ' · 账本后有改动，可重新生成' : '') + '</div>'
-      : '<div class="saved-note"><span class="dot2" style="background:var(--warn)"></span>还没保存，点下面按钮封存这一页</div>';
+      ? '<div class="saved-note"><span class="dot2"></span>已保存于 ' + esc((saved.at || '').slice(0, 16).replace('T', ' ')) + (stale ? ' · 账本有变动，可重新生成' : '') + '</div>'
+      : '<div class="saved-note"><span class="dot2" style="background:var(--warn)"></span>尚未封存，可点下方保存快照</div>';
 
     return '<div class="screen">' +
-      '<div class="pagehead">' + backBtn('#/summary') + '<h2>' + J.ymLabel(ym) + (ym === cur ? ' · 进行中' : '') + '</h2></div>' +
+      '<div class="pagehead">' +
+        backBtn('#/summary') +
+        '<h2>' + J.ymLabel(ym) + statusHtml + '</h2>' +
+        '<button type="button" class="head-act" data-act="copy-summary">复制</button>' +
+      '</div>' +
       '<div class="big-total">' +
         '<small>当月总支出（含订阅均摊）</small>' +
         '<b>¥' + J.money(st.total) + '</b>' +
-        '<em>日均 ¥' + J.money(st.daily) + ' · ' + st.txCount + ' 笔流水</em>' +
+        '<em>日均 ¥' + J.money(st.daily) + ' · ' + st.txCount + ' 笔流水' + deltaStr + '</em>' +
       '</div>' +
       '<div class="split3">' +
-        '<div><small>日常</small><b>¥' + J.moneyShort(st.txTotal - st.bigTotal) + '</b></div>' +
-        '<div><small>订阅均摊</small><b>¥' + J.moneyShort(st.subTotal) + '</b></div>' +
-        '<div><small>大额特别</small><b class="w">¥' + J.moneyShort(st.bigTotal) + '</b></div>' +
+        '<div><small><i class="sdot" style="background:var(--accent)"></i>日常</small><b>¥' + J.moneyShort(dailyOnly) + '</b></div>' +
+        '<div><small><i class="sdot" style="background:var(--muted)"></i>订阅均摊</small><b>¥' + J.moneyShort(st.subTotal) + '</b></div>' +
+        '<div><small><i class="sdot" style="background:var(--warn)"></i>大额特别</small><b class="w">¥' + J.moneyShort(st.bigTotal) + '</b></div>' +
+      '</div>' +
+      '<div class="stack-bar">' +
+        (dailyPct > 0 ? '<i style="width:' + dailyPct + '%;background:var(--accent)"></i>' : '') +
+        (subPct > 0 ? '<i style="width:' + subPct + '%;background:var(--muted)"></i>' : '') +
+        (bigPct > 0 ? '<i style="width:' + bigPct + '%;background:var(--warn)"></i>' : '') +
       '</div>' +
       anoms +
-      '<div class="section-block"><h3>本月总结</h3><p class="summary-text">' + esc(text) + '</p>' + savedNote +
-        '<div class="btn-row">' +
-          '<button class="primary sm" data-act="save-summary">' + (saved ? '重新生成' : '保存这一页') + '</button>' +
-          '<button class="primary sm ghost" data-act="copy-summary">复制文字</button>' +
-        '</div>' +
-      '</div>' +
-      '<div class="section-block"><h3>支付方式 <span>合计 ¥' + J.money(st.total) + '</span></h3>' + payBars + '</div>' +
-      '<div class="section-block"><h3>花在哪 <span>前 6 类</span></h3>' + catBars + '</div>' +
-      '<div class="section-block"><h3>大额 / 特别支出 <span>' + st.bigItems.length + ' 笔</span></h3>' +
-        (bigRows || '<div class="tip" style="margin:0">这个月没有大额支出。</div>') + '</div>' +
+      (noteBars ? '<div class="section-block"><h3>支出排行 <span>按备注 · 前 6 项</span></h3>' + noteBars + '</div>' : '') +
+      (payBars ? '<div class="section-block"><h3>支付方式 <span>合计 ¥' + J.money(st.total) + '</span></h3>' + payBars + '</div>' : '') +
+      (bigRows ? '<div class="section-block"><h3>大额 / 特别支出 <span>' + st.bigItems.length + ' 笔</span></h3>' + bigRows + '</div>' : '') +
       (subRows ? '<div class="section-block"><h3>订阅均摊 <span>共 ¥' + J.money(st.subTotal) + '</span></h3>' + subRows + '</div>' : '') +
       '<div class="section-block"><h3>现金流 <span>实际扣款</span></h3>' +
         '<div class="minirow"><span class="n">日常 + 大额支出</span><span class="v">¥' + J.money(cashIn) + '</span></div>' +
         '<div class="minirow"><span class="n">订阅实际扣款</span><span class="v">¥' + J.money(st.chargedTotal) + '</span></div>' +
         '<div class="minirow"><span class="n">合计从账户支出</span><span class="v">¥' + J.money(cashOut) + '</span></div>' +
+      '</div>' +
+      '<div class="summary-box"><h3>月度总结</h3><p class="summary-text">' + esc(text) + '</p>' + savedNote +
+        '<div class="btn-row">' +
+          '<button class="primary sm" data-act="save-summary">' + (saved ? '重新生成' : '保存这一页') + '</button>' +
+          '<button class="primary sm ghost" data-act="copy-summary">复制文字</button>' +
+        '</div>' +
       '</div>' +
     '</div>';
   }
@@ -1021,12 +1066,11 @@
   }
 
   function exportCSV() {
-    var rows = [['日期', '分类', '备注', '金额', '支付方式', '大额']];
+    var rows = [['日期', '备注', '金额', '支付方式', '大额']];
     state.tx.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (t) {
       rows.push([
         t.date,
-        J.catOf(t.cat).name,
-        t.note || '',
+        J.displayNote(t),
         t.amount.toFixed(2),
         J.payOf(t.pay).name,
         t.big ? '是' : ''
@@ -1102,19 +1146,17 @@
   function openTxSheet(id) {
     var t = state.tx.filter(function (x) { return x.id === id; })[0];
     if (!t) return;
+    var curNote = J.displayNote(t);
     var mask = openMask(
       '<div class="handle"></div>' +
       '<h3>改这笔</h3>' +
-      '<p class="sub">' + t.date + ' · ' + J.catOf(t.cat).name + '</p>' +
+      '<p class="sub">' + t.date + ' · ' + esc(J.payOf(t.pay).name) + '</p>' +
       '<div class="amount-box"><span class="cny">¥</span>' +
         '<input id="shAmount" class="amount-input" type="text" inputmode="decimal" value="' + t.amount.toFixed(2) + '"></div>' +
-      '<div class="field"><div class="flabel">花在哪</div><div class="chips">' + catsHtml(t.cat, 'shtx', false) + '</div></div>' +
+      '<div class="field"><div class="flabel">备注</div><div class="fbox"><input id="shNote" maxlength="40" placeholder="例如：KFC、午饭" value="' + esc(curNote === '未备注' ? '' : curNote) + '"></div></div>' +
       '<div class="field"><div class="flabel">支付方式</div><div class="pays">' + paysHtml(t.pay, 'shtx') + '</div></div>' +
-      '<div class="field-row">' +
-        '<label class="fbox"><span>日期</span><input id="shDate" type="date" value="' + t.date + '"></label>' +
-        '<label class="fbox"><span>备注</span><input id="shNote" maxlength="40" value="' + esc(t.note || '') + '"></label>' +
-      '</div>' +
-      '<div class="switch-row"><div class="sw-text"><b>特别支出 / 大额</b><small>在月总结里单独列出</small></div>' +
+      '<div class="field"><label class="fbox"><span>日期</span><input id="shDate" type="date" value="' + t.date + '"></label></div>' +
+      '<div class="switch-row"><div class="sw-text"><b>特别支出 / 大额</b><small>在月统计里单独列出</small></div>' +
         '<button type="button" class="switch' + (t.big ? ' on' : '') + '" id="shBig"><i></i></button></div>' +
       '<button class="primary" id="shSave">保存修改</button>' +
       '<button class="primary warn sm" id="shDel">删掉这笔</button>'
@@ -1126,10 +1168,9 @@
       var amt = parseAmount($('#shAmount', mask).value);
       if (!amt) { toast('金额不能为空'); return; }
       t.amount = amt;
-      t.cat = getChoice(mask, 'shtx', 'cat') || t.cat;
       t.pay = getChoice(mask, 'shtx', 'pay') || t.pay;
       t.date = $('#shDate', mask).value || t.date;
-      t.note = ($('#shNote', mask).value || '').trim();
+      t.note = ($('#shNote', mask).value || '').trim() || '未备注';
       t.big = big.classList.contains('on');
       ui.listYM = J.ymOf(t.date);
       save();

@@ -124,18 +124,19 @@ async function main() {
   const storeBefore = await evaluate("(function(){try{localStorage.setItem('__x','1');localStorage.removeItem('__x');return 'ok'}catch(e){return 'fail'}})()");
   check('file:// 下 localStorage 可用', storeBefore === 'ok', storeBefore);
 
-  // 自然语言多笔自动拆单
-  await evaluate("(function(){var q=document.querySelector('#quickInput');q.value='晚饭 35 零食 12';q.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#quickGo').click();return 1})()");
+  // 自然语言多笔自动拆单 & 备注记账（无分类）
+  await evaluate("(function(){var q=document.querySelector('#quickInput');q.value='kfc 50 零食 12';q.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#quickGo').click();return 1})()");
   await sleep(300);
   const splitTx = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).tx");
   check('快速记账自动拆为 2 笔', splitTx && splitTx.length === 2, JSON.stringify(splitTx));
-  check('拆单金额正确', splitTx && splitTx[0].amount === 35 && splitTx[1].amount === 12);
+  check('kfc 50 记为备注 kfc', splitTx && splitTx[0].note === 'kfc' && splitTx[0].amount === 50 && splitTx[1].amount === 12);
+  check('首页账单行不显示分类标签', await evaluate("!document.querySelector('.home-bills .row-cat')"));
   check('保存后提示出现', await evaluate("!!document.querySelector('#toast')"));
 
-  // 详细记账（#/add）仍然可用
+  // 详细记账（#/add）仍然可用且已删去分类选择
   await evaluate("(function(){location.hash='#/add';return 1})()");
   await sleep(300);
-  check('详细记账页渲染', await evaluate("!!document.querySelector('#txAmount')"));
+  check('详细记账页渲染且无分类选择', await evaluate("!!document.querySelector('#txAmount') && !document.querySelector('#txCats')"));
   await evaluate("(function(){var i=document.querySelector('#txAmount');i.value='32.5';i.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-scope=\"tx\"][data-pay=\"wechat\"]').click();document.querySelector('#txNote').value='午饭';document.querySelector('#txSave').click();return 1})()");
   await sleep(300);
   const saved = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return s && s.tx.length ? s.tx[s.tx.length-1] : null})()");
@@ -171,10 +172,14 @@ async function main() {
   check('订阅页月均 ¥14.00', /14\.00/.test(heroNum), heroNum);
 
   console.log('\n— 月度总结 —');
+  await evaluate("(function(){location.hash='#/summary';return 1})()");
+  await sleep(300);
+  check('统计总览含近 6 个月趋势图', await evaluate("document.querySelectorAll('.trend-col').length === 6"));
   const cur = await evaluate("(function(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')})()");
   await evaluate("(function(){location.hash='#/month/" + cur + "';return 1})()");
   await sleep(350);
-  check('月度页打开', await evaluate("!!document.querySelector('.big-total')"));
+  check('月度页打开且含构成比例条', await evaluate("!!document.querySelector('.big-total') && !!document.querySelector('.stack-bar')"));
+  check('月度页按备注排行', await evaluate("document.body.textContent.includes('按备注')"));
   check('合计包含订阅均摊', await evaluate("document.querySelector('.big-total b').textContent.replace(/[^0-9.]/g,'') > 30"));
   await evaluate("(function(){document.querySelector('[data-act=\"save-summary\"]').click();return 1})()");
   await sleep(350);
@@ -271,6 +276,9 @@ async function main() {
   await nav(APP + '?demo=1#/summary');
   await sleep(250);
   await shot('summary-dark');
+  await nav(APP + '?demo=1#/month/' + demoCur);
+  await sleep(250);
+  await shot('month-dark', true);
   await nav(APP + '?demo=1#/settings');
   await sleep(250);
   await shot('settings-dark');

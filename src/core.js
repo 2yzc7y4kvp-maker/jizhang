@@ -42,6 +42,13 @@
     return null;
   }
   function payOf(key) { return byKey(PAYS, key) || { key: key || 'other', name: '其他方式', short: '其他', color: '#8a8f98' }; }
+  function displayNote(t) {
+    if (!t) return '未备注';
+    var n = String(t.note || '').trim();
+    if (n) return n;
+    if (t.cat) return catOf(t.cat).name;
+    return '未备注';
+  }
   function catOf(key) { return byKey(CATS, key) || byKey(CATS, 'other'); }
   function cycleOf(key) { return byKey(CYCLES, key) || CYCLES[0]; }
 
@@ -242,7 +249,7 @@
     var tx = txOfMonth(state.tx, ym);
 
     var txTotal = 0, bigTotal = 0;
-    var byPay = {}, byCat = {}, bigItems = [];
+    var byPay = {}, byCat = {}, byNoteMap = {}, bigItems = [];
     PAYS.forEach(function (p) { byPay[p.key] = 0; });
     CATS.forEach(function (c) { byCat[c.key] = 0; });
 
@@ -252,6 +259,11 @@
       byPay[x.pay] = (byPay[x.pay] || 0) + amt;
       var ck = byKey(CATS, x.cat) ? x.cat : 'other';
       byCat[ck] += amt;
+      var label = displayNote(x);
+      var normKey = label.toLowerCase();
+      if (!byNoteMap[normKey]) byNoteMap[normKey] = { key: normKey, name: label, amount: 0, count: 0 };
+      byNoteMap[normKey].amount += amt;
+      byNoteMap[normKey].count += 1;
       if (x.big) {
         bigTotal += amt;
         bigItems.push(x);
@@ -266,6 +278,9 @@
       byPay[s.pay] = (byPay[s.pay] || 0) + s.share;
       byCat.sub += s.share;
     });
+    if (subTotal > 0) {
+      byNoteMap['__sub__'] = { key: '__sub__', name: '订阅均摊', amount: subTotal, count: subItems.length, isSub: true };
+    }
 
     bigItems.sort(function (a, b) { return Number(b.amount) - Number(a.amount); });
 
@@ -292,6 +307,11 @@
       return { key: c.key, name: c.name, icon: c.icon, amount: round2(byCat[c.key]) };
     }).filter(function (c) { return c.amount > 0; }).sort(function (a, b) { return b.amount - a.amount; });
 
+    var noteList = Object.keys(byNoteMap).map(function (k) {
+      var it = byNoteMap[k];
+      return { key: it.key, name: it.name, amount: round2(it.amount), count: it.count, isSub: !!it.isSub };
+    }).filter(function (n) { return n.amount > 0; }).sort(function (a, b) { return b.amount - a.amount; });
+
     var payList = PAYS.map(function (p) {
       return { key: p.key, name: p.name, short: p.short, color: p.color, amount: round2(byPay[p.key] || 0) };
     }).sort(function (a, b) { return b.amount - a.amount; });
@@ -311,40 +331,9 @@
       anomalies.push({
         kind: 'big',
         title: '大额支出占了这个月的 ' + Math.round(pct(bigTotal, total)) + '%',
-        text: '单笔最大是 ' + (topBig.note || catOf(topBig.cat).name) + ' ¥' + money(topBig.amount) + '，其余日常花费 ¥' + money(txTotal - bigTotal) + '。'
+        text: '单笔最大是 ' + displayNote(topBig) + ' ¥' + money(topBig.amount) + '，其余日常花费 ¥' + money(txTotal - bigTotal) + '。'
       });
     }
-    (function () {
-      /* 分类突增：拿历史月份分类均值对比 */
-      var cats = {};
-      for (var i = 1; i <= 3; i++) {
-        var pm = ymAdd(ym, -i);
-        txOfMonth(state.tx, pm).forEach(function (x) {
-          var ck = byKey(CATS, x.cat) ? x.cat : 'other';
-          cats[ck] = (cats[ck] || 0) + (Number(x.amount) || 0);
-        });
-      }
-      var best = null;
-      catList.forEach(function (c) {
-        if (c.key === 'sub') return;
-        var avg = (cats[c.key] || 0) / 3;
-        var spike = avg > 0 && c.amount > 300 && c.amount > avg * 2;
-        var fresh = avg < 1 && c.amount >= 500;
-        if (!spike && !fresh) return;
-        var gap = c.amount - avg;
-        if (!best || gap > best.gap) best = { c: c, avg: avg, gap: gap, fresh: fresh };
-      });
-      if (best) {
-        anomalies.push({
-          kind: 'cat',
-          title: best.fresh
-            ? '这个月第一次在「' + best.c.name + '」上花大钱'
-            : best.c.name + '是平时的 ' + (Math.round(best.c.amount / best.avg * 10) / 10) + ' 倍',
-          text: '这个月 ¥' + money(best.c.amount) +
-            (best.fresh ? '，前三个月基本没在这一类上花钱。' : '，前三个月平均每月 ¥' + money(best.avg) + '。')
-        });
-      }
-    })();
 
     var stats = {
       ym: ym,
@@ -363,9 +352,10 @@
       deltaPct: deltaPct,
       byPay: payList,
       byCat: catList,
+      byNote: noteList,
       subItems: subItems,
       bigItems: bigItems.map(function (x) {
-        return { id: x.id, date: x.date, note: x.note || '', cat: x.cat, pay: x.pay, amount: round2(x.amount) };
+        return { id: x.id, date: x.date, note: displayNote(x), cat: x.cat, pay: x.pay, amount: round2(x.amount) };
       }),
       anomalies: anomalies,
       tx: tx.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; })
@@ -411,8 +401,9 @@
       if (ps.length) out.push('支付方式：' + ps.join('、') + '。');
     }
 
-    if (s.byCat.length) {
-      var cs = s.byCat.slice(0, 3).map(function (c) {
+    var topItems = (s.byNote && s.byNote.length) ? s.byNote : s.byCat;
+    if (topItems && topItems.length) {
+      var cs = topItems.slice(0, 3).map(function (c) {
         return c.name + ' ¥' + money(c.amount);
       });
       out.push('花得最多的是' + cs.join('、') + '。');
@@ -539,11 +530,9 @@
         var note = (m[1] || m[4] || '').trim();
         var amt = round2(Number(m[2] || m[3]));
         if (!amt || amt <= 0) continue;
-        var cat = guessCategory(note);
         items.push({
-          note: note || catOf(cat).name,
+          note: note || '未备注',
           amount: amt,
-          cat: cat,
           pay: pay,
           big: amt >= bigThreshold
         });
@@ -552,9 +541,8 @@
         var solo = round2(Number(seg));
         if (solo > 0) {
           items.push({
-            note: '其他支出',
+            note: '未备注',
             amount: solo,
-            cat: 'other',
             pay: pay,
             big: solo >= bigThreshold
           });
@@ -640,7 +628,7 @@
 
   return {
     PAYS: PAYS, CATS: CATS, CYCLES: CYCLES,
-    payOf: payOf, catOf: catOf, cycleOf: cycleOf,
+    payOf: payOf, catOf: catOf, cycleOf: cycleOf, displayNote: displayNote,
     ymd: ymd, parseYMD: parseYMD, todayStr: todayStr, addDays: addDays,
     addMonthsClamped: addMonthsClamped, diffDays: diffDays,
     ymOf: ymOf, ymAdd: ymAdd, ymLabel: ymLabel, ymShort: ymShort,
