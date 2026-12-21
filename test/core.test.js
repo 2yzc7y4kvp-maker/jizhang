@@ -77,16 +77,18 @@ const state = st([
 
 const s = J.monthStats(state, '2025-11', '2025-12-05');
 close('11 月流水', s.txTotal, 1625);
-close('11 月订阅均摊', s.subTotal, 168 * 30 / 365);
-close('11 月合计', s.total, 1625 + 168 * 30 / 365);
+close('11 月订阅均摊独立统计', s.subTotal, 168 * 30 / 365);
+close('11 月生活费合计不含订阅', s.total, 1625);
 close('11 月大额', s.bigTotal, 1593);
-eq('订阅算进支付方式', s.byPay.find(p => p.key === 'icbc').amount > 699, true);
-eq('订阅自成一类', Math.round(s.byCat.find(c => c.key === 'sub').amount * 100) / 100, Math.round(168 * 30 / 365 * 100) / 100);
+eq('三大类含饮食 32', s.byGroup.find(g => g.key === 'food').amount, 32);
+eq('三大类含生活 699', s.byGroup.find(g => g.key === 'life').amount, 699);
+eq('三大类含游戏 894', s.byGroup.find(g => g.key === 'game').amount, 894);
 eq('大额笔数', s.bigItems.length, 2);
 eq('大额排序', s.bigItems[0].amount, 894);
 eq('无历史时不报总量异常', s.anomalies.filter(a => a.kind === 'up').length, 0);
 ok('大额占比报警', s.anomalies.some(a => a.kind === 'big'));
 ok('总结文字有多行', s.text.split('\n').length >= 3);
+ok('总结文字注明订阅不计入生活费', s.text.includes('不计入生活费'));
 
 /* 历史异常 */
 const old = [];
@@ -112,9 +114,9 @@ eq('当前月日均', cur.daily, 62);
 
 /* ---------- 月份列表 / 指纹 ---------- */
 const mlist = J.monthsWithData(state, '2025-12-05');
-eq('最新月在最前', mlist[0], '2025-12');
+eq('最新有流水月在最前', mlist[0], '2025-11');
 ok('包含有流水的 11 月', mlist.includes('2025-11'));
-ok('包含订阅开始月', mlist.includes('2025-03'));
+eq('纯订阅无流水月不混入生活费月份', mlist.includes('2025-03'), false);
 
 const sig1 = J.signature(state, '2025-11');
 state.tx[0].amount = 40;
@@ -129,41 +131,50 @@ eq('短格式', J.moneyShort(500), '500');
 eq('零', J.money(0), '0.00');
 eq('月名', J.ymLabel('2025-03'), '2025年3月');
 
-/* ---------- 预算与快速记账 ---------- */
-const q1 = J.parseQuickInput('晚饭 35 零食 12', { defaultPay: 'alipay', bigThreshold: 500 });
+/* ---------- 预算与快速记账自动归类 ---------- */
+const q1 = J.parseQuickInput('晚饭 35 零食 12', { bigThreshold: 500 });
 eq('多笔自动拆单数量', q1.length, 2);
 eq('拆单第一笔名称', q1[0].note, '晚饭');
 eq('拆单第一笔金额', q1[0].amount, 35);
-eq('拆单不强制加分类', q1[0].cat, undefined);
+eq('晚饭自动归为饮食', q1[0].group, 'food');
+eq('零食自动归为饮食', q1[1].group, 'food');
 eq('拆单第二笔金额', q1[1].amount, 12);
 
-const qKfc = J.parseQuickInput('kfc 50', { defaultPay: 'alipay', bigThreshold: 500 });
-eq('kfc 50 记为备注 kfc', qKfc.length === 1 && qKfc[0].note === 'kfc' && qKfc[0].amount === 50, true);
+const qKfc = J.parseQuickInput('kfc 50', { bigThreshold: 500 });
+eq('kfc 50 记为备注 kfc 且归为饮食', qKfc.length === 1 && qKfc[0].note === 'kfc' && qKfc[0].amount === 50 && qKfc[0].group === 'food', true);
 
-const q2 = J.parseQuickInput('午饭23, 奶茶12.5 微信', { defaultPay: 'alipay', bigThreshold: 500 });
-eq('逗号分隔+支付识别', q2.length, 2);
-eq('支付识别为微信', q2[0].pay, 'wechat');
-eq('小数金额', q2[1].amount, 12.5);
+const qMix = J.parseQuickInput('steam 198 地铁 6 奶茶 15', { bigThreshold: 500 });
+eq('混合拆单 3 笔', qMix.length, 3);
+eq('steam 自动归为游戏', qMix[0].group, 'game');
+eq('地铁自动归为生活', qMix[1].group, 'life');
+eq('奶茶自动归为饮食', qMix[2].group, 'food');
 
-const q3 = J.parseQuickInput('耳机899', { defaultPay: 'alipay', bigThreshold: 500 });
+const qPs5 = J.parseQuickInput('ps5 300', { bigThreshold: 500 });
+eq('ps5 300 不误拆数字且归为游戏', qPs5.length === 1 && qPs5[0].note === 'ps5' && qPs5[0].amount === 300 && qPs5[0].group === 'game', true);
+
+const qExp = J.parseQuickInput('游戏 买皮肤 68', { bigThreshold: 500 });
+eq('显式大类前缀归类', qExp.length === 1 && qExp[0].note === '买皮肤' && qExp[0].group === 'game' && qExp[0].amount === 68, true);
+
+const q3 = J.parseQuickInput('耳机899', { bigThreshold: 500 });
 eq('大额自动标记', q3[0].big, true);
-eq('大额备注保留', q3[0].note, '耳机');
+eq('耳机自动归为生活', q3[0].group, 'life');
 
 const noteMergeState = J.migrate({
   tx: [
-    { id: 'n1', date: '2026-12-10', amount: 50, pay: 'alipay', note: 'kfc' },
-    { id: 'n2', date: '2026-12-11', amount: 35, pay: 'wechat', note: 'KFC' }
+    { id: 'n1', date: '2026-12-10', amount: 50, note: 'kfc' },
+    { id: 'n2', date: '2026-12-11', amount: 35, note: 'KFC' }
   ],
   subs: []
 });
 const noteMergeStats = J.monthStats(noteMergeState, '2026-12', '2026-12-20');
 eq('同名备注大小写合并汇总', noteMergeStats.byNote.length === 1 && noteMergeStats.byNote[0].amount === 85 && noteMergeStats.byNote[0].count === 2, true);
+eq('旧无 group 数据按备注自动归类为饮食', J.groupOfTx({ note: 'kfc' }), 'food');
 
 const bState = J.migrate({
-  tx: [{ id: 'b1', date: '2026-12-19', amount: 2245.39, cat: 'food', pay: 'alipay', note: '餐饮' }],
+  tx: [{ id: 'b1', date: '2026-12-19', amount: 2245.39, group: 'food', note: '餐饮' }],
   subs: [
-    { id: 'bs1', name: '未来扣款', amount: 30, cycle: 'monthly', start: '2026-12-25', pay: 'wechat' },
-    { id: 'bs2', name: '已扣款', amount: 20, cycle: 'monthly', start: '2026-12-05', pay: 'wechat' }
+    { id: 'bs1', name: '未来扣款', amount: 30, cycle: 'monthly', start: '2026-12-25' },
+    { id: 'bs2', name: '已扣款', amount: 20, cycle: 'monthly', start: '2026-12-05' }
   ],
   settings: { monthlyBudget: 2500, kfcPrice: 35, bigThreshold: 500 }
 });
@@ -171,9 +182,9 @@ eq('本月待扣订阅只算未来扣款日', J.pendingSubs(bState, '2026-12', '
 const bStats = J.budgetStats(bState, '2026-12', '2026-12-20');
 eq('剩余天数含当天', bStats.daysLeft, 12);
 eq('KFC 单价默认', bStats.kfcPrice, 35);
-close('预算已支出含订阅均摊', bStats.spent, bStats.stats.total);
-close('预算剩余=预算-已支出', bStats.remaining, 2500 - bStats.spent);
-close('每日可用=剩余/剩余天数', bStats.dailyAvailable, (2500 - bStats.spent) / 12);
+close('预算已用只算生活费不含订阅', bStats.spent, 2245.39);
+close('预算剩余=预算-生活费', bStats.remaining, 2500 - 2245.39);
+close('每日可用=剩余/剩余天数', bStats.dailyAvailable, (2500 - 2245.39) / 12);
 
 console.log('\n' + pass + ' 通过, ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

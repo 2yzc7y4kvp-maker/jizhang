@@ -10,6 +10,12 @@
 
   /* ---------------- 基础字典 ---------------- */
 
+  var GROUPS = [
+    { key: 'food', name: '饮食' },
+    { key: 'life', name: '生活' },
+    { key: 'game', name: '游戏' }
+  ];
+
   var PAYS = [
     { key: 'alipay', name: '支付宝', short: '支付宝', color: '#1677ff' },
     { key: 'wechat', name: '微信', short: '微信', color: '#07c160' },
@@ -41,11 +47,13 @@
     for (var i = 0; i < list.length; i++) if (list[i].key === key) return list[i];
     return null;
   }
+  function groupOf(key) { return byKey(GROUPS, key) || GROUPS[1]; }
   function payOf(key) { return byKey(PAYS, key) || { key: key || 'other', name: '其他方式', short: '其他', color: '#8a8f98' }; }
   function displayNote(t) {
     if (!t) return '未备注';
     var n = String(t.note || '').trim();
     if (n) return n;
+    if (t.group) return groupOf(t.group).name;
     if (t.cat) return catOf(t.cat).name;
     return '未备注';
   }
@@ -217,11 +225,10 @@
     return (tx || []).filter(function (t) { return t.date >= r.first && t.date <= r.last; });
   }
 
-  /* 只算总额，给历史对比用，避免递归 */
+  /* 只算生活费流水总额（不含订阅），给历史对比用，避免递归 */
   function rawTotal(state, ym) {
     var total = 0;
     txOfMonth(state.tx, ym).forEach(function (t) { total += Number(t.amount) || 0; });
-    (state.subs || []).forEach(function (s) { total += subShare(s, ym); });
     return round2(total);
   }
 
@@ -249,19 +256,22 @@
     var tx = txOfMonth(state.tx, ym);
 
     var txTotal = 0, bigTotal = 0;
-    var byPay = {}, byCat = {}, byNoteMap = {}, bigItems = [];
-    PAYS.forEach(function (p) { byPay[p.key] = 0; });
-    CATS.forEach(function (c) { byCat[c.key] = 0; });
+    var byGroupMap = {
+      food: { key: 'food', name: '饮食', amount: 0, count: 0 },
+      life: { key: 'life', name: '生活', amount: 0, count: 0 },
+      game: { key: 'game', name: '游戏', amount: 0, count: 0 }
+    };
+    var byNoteMap = {}, bigItems = [];
 
     tx.forEach(function (x) {
       var amt = Number(x.amount) || 0;
       txTotal += amt;
-      byPay[x.pay] = (byPay[x.pay] || 0) + amt;
-      var ck = byKey(CATS, x.cat) ? x.cat : 'other';
-      byCat[ck] += amt;
+      var gk = groupOfTx(x);
+      byGroupMap[gk].amount += amt;
+      byGroupMap[gk].count += 1;
       var label = displayNote(x);
       var normKey = label.toLowerCase();
-      if (!byNoteMap[normKey]) byNoteMap[normKey] = { key: normKey, name: label, amount: 0, count: 0 };
+      if (!byNoteMap[normKey]) byNoteMap[normKey] = { key: normKey, name: label, group: gk, amount: 0, count: 0 };
       byNoteMap[normKey].amount += amt;
       byNoteMap[normKey].count += 1;
       if (x.big) {
@@ -270,31 +280,27 @@
       }
     });
 
+    /* 订阅独立统计，不再计入每月生活费总额 */
     var subItems = subItemsOf(state, ym);
     var subTotal = 0, chargedTotal = 0;
     subItems.forEach(function (s) {
       subTotal += s.share;
       chargedTotal += s.charge;
-      byPay[s.pay] = (byPay[s.pay] || 0) + s.share;
-      byCat.sub += s.share;
     });
-    if (subTotal > 0) {
-      byNoteMap['__sub__'] = { key: '__sub__', name: '订阅均摊', amount: subTotal, count: subItems.length, isSub: true };
-    }
 
     bigItems.sort(function (a, b) { return Number(b.amount) - Number(a.amount); });
 
-    var total = round2(txTotal + subTotal);
+    var total = round2(txTotal);
     var daysCounted = r.days;
     if (ym === ymOf(t)) daysCounted = Math.max(1, Number(t.slice(8, 10)) || 1);
     if (ym > ymOf(t)) daysCounted = 1;
 
-    /* 历史对比：往前找最多 3 个有数据的月 */
+    /* 历史对比：往前找最多 3 个有生活费流水的月 */
     var hist = [];
     for (var i = 1; i <= 6 && hist.length < 3; i++) {
       var pm = ymAdd(ym, -i);
       var pt = rawTotal(state, pm);
-      var hasData = txOfMonth(state.tx, pm).length > 0 || (state.subs || []).some(function (s) { return subShare(s, pm) > 0; });
+      var hasData = txOfMonth(state.tx, pm).length > 0;
       if (hasData) hist.push({ ym: pm, total: pt });
     }
     var prevAvg = 0;
@@ -303,25 +309,22 @@
     }
     var deltaPct = prevAvg > 0 ? Math.round(((total - prevAvg) / prevAvg) * 100) : 0;
 
-    var catList = CATS.map(function (c) {
-      return { key: c.key, name: c.name, icon: c.icon, amount: round2(byCat[c.key]) };
-    }).filter(function (c) { return c.amount > 0; }).sort(function (a, b) { return b.amount - a.amount; });
+    var groupList = GROUPS.map(function (g) {
+      var it = byGroupMap[g.key];
+      return { key: g.key, name: g.name, amount: round2(it.amount), count: it.count };
+    });
 
     var noteList = Object.keys(byNoteMap).map(function (k) {
       var it = byNoteMap[k];
-      return { key: it.key, name: it.name, amount: round2(it.amount), count: it.count, isSub: !!it.isSub };
+      return { key: it.key, name: it.name, group: it.group, amount: round2(it.amount), count: it.count };
     }).filter(function (n) { return n.amount > 0; }).sort(function (a, b) { return b.amount - a.amount; });
 
-    var payList = PAYS.map(function (p) {
-      return { key: p.key, name: p.name, short: p.short, color: p.color, amount: round2(byPay[p.key] || 0) };
-    }).sort(function (a, b) { return b.amount - a.amount; });
-
-    /* 异常判断 */
+    /* 异常判断（按生活费口径） */
     var anomalies = [];
     if (prevAvg >= 100 && total > prevAvg * 1.5 && total - prevAvg > 200) {
       anomalies.push({
         kind: 'up',
-        title: '本月花得比平时多 ' + deltaPct + '%',
+        title: '本月生活费比平时多 ' + deltaPct + '%',
         text: '近 ' + hist.length + ' 个月平均 ¥' + money(prevAvg) + '，这个月 ¥' + money(total) +
           (bigTotal > 0 ? '，其中大额特别支出 ¥' + money(bigTotal) + '。' : '。')
       });
@@ -330,7 +333,7 @@
       var topBig = bigItems[0];
       anomalies.push({
         kind: 'big',
-        title: '大额支出占了这个月的 ' + Math.round(pct(bigTotal, total)) + '%',
+        title: '大额支出占了这个月生活费的 ' + Math.round(pct(bigTotal, total)) + '%',
         text: '单笔最大是 ' + displayNote(topBig) + ' ¥' + money(topBig.amount) + '，其余日常花费 ¥' + money(txTotal - bigTotal) + '。'
       });
     }
@@ -350,12 +353,11 @@
       prevAvg: prevAvg,
       prevCount: hist.length,
       deltaPct: deltaPct,
-      byPay: payList,
-      byCat: catList,
+      byGroup: groupList,
       byNote: noteList,
       subItems: subItems,
       bigItems: bigItems.map(function (x) {
-        return { id: x.id, date: x.date, note: displayNote(x), cat: x.cat, pay: x.pay, amount: round2(x.amount) };
+        return { id: x.id, date: x.date, note: displayNote(x), group: groupOfTx(x), amount: round2(x.amount) };
       }),
       anomalies: anomalies,
       tx: tx.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; })
@@ -368,50 +370,63 @@
 
   function summaryText(s) {
     var out = [];
-    if (!s.total) {
+    if (!s.total && !s.subTotal) {
       return s.label + '没有记录支出。';
     }
-    var dailyOnly = round2(s.txTotal - s.bigTotal);
-    var first = s.label + '总支出 ¥' + money(s.total) + '，日均 ¥' + money(s.daily) + '。';
-    var parts = [];
-    if (dailyOnly) parts.push('日常 ¥' + money(dailyOnly));
-    if (s.subTotal) parts.push('订阅均摊 ¥' + money(s.subTotal));
-    if (s.bigTotal) parts.push('大额特别支出 ¥' + money(s.bigTotal));
-    if (parts.length) first += '其中' + parts.join('、') + '。';
-    out.push(first);
+    if (s.total > 0) {
+      var dailyOnly = round2(s.txTotal - s.bigTotal);
+      var first = s.label + '生活费支出 ¥' + money(s.total) + '（不含订阅），日均 ¥' + money(s.daily) + '。';
+      var parts = [];
+      if (dailyOnly) parts.push('日常 ¥' + money(dailyOnly));
+      if (s.bigTotal) parts.push('大额特别支出 ¥' + money(s.bigTotal));
+      if (parts.length) first += '其中' + parts.join('、') + '。';
+      out.push(first);
 
-    if (s.prevAvg > 0) {
-      if (s.deltaPct > 10) {
-        out.push('比近 ' + s.prevCount + ' 个月的平均（¥' + money(s.prevAvg) + '）高 ' + s.deltaPct + '%，' +
-          (s.bigTotal > 0 ? '主要是大额支出拉高的。' : '这个月手松了点。'));
-      } else if (s.deltaPct < -10) {
-        out.push('比近 ' + s.prevCount + ' 个月的平均（¥' + money(s.prevAvg) + '）低 ' + Math.abs(s.deltaPct) + '%，控制得不错。');
+      if (s.prevAvg > 0) {
+        if (s.deltaPct > 10) {
+          out.push('比近 ' + s.prevCount + ' 个月的平均（¥' + money(s.prevAvg) + '）高 ' + s.deltaPct + '%，' +
+            (s.bigTotal > 0 ? '主要是大额支出拉高的。' : '这个月手松了点。'));
+        } else if (s.deltaPct < -10) {
+          out.push('比近 ' + s.prevCount + ' 个月的平均（¥' + money(s.prevAvg) + '）低 ' + Math.abs(s.deltaPct) + '%，控制得不错。');
+        } else {
+          out.push('和近 ' + s.prevCount + ' 个月的平均（¥' + money(s.prevAvg) + '）差不多。');
+        }
       } else {
-        out.push('和近 ' + s.prevCount + ' 个月的平均（¥' + money(s.prevAvg) + '）差不多。');
+        out.push('这是第一笔有数据的月份，之后就能和历史对比了。');
+      }
+
+      if (s.byGroup && s.byGroup.length) {
+        var gs = s.byGroup.filter(function (g) { return g.amount > 0; }).slice()
+          .sort(function (a, b) { return b.amount - a.amount; })
+          .map(function (g) {
+            var gv = pct(g.amount, s.total);
+            return g.name + ' ¥' + money(g.amount) + '（' + ((gv > 0 && gv < 1) ? '<1' : String(Math.round(gv))) + '%）';
+          });
+        if (gs.length) out.push('三大类分布：' + gs.join('、') + '。');
+      }
+
+      var topItems = s.byNote || [];
+      if (topItems.length) {
+        var cs = topItems.slice(0, 3).map(function (c) {
+          return c.name + ' ¥' + money(c.amount);
+        });
+        out.push('花得最多的是' + cs.join('、') + '。');
+      }
+
+      var bigs = s.bigItems || [];
+      if (bigs.length) {
+        var names = bigs.slice(0, 3).map(function (b) {
+          return displayNote(b) + ' ¥' + money(b.amount);
+        });
+        out.push('大额支出 ' + bigs.length + ' 笔：' + names.join('、') + (bigs.length > 3 ? ' 等' : '') + '。');
       }
     } else {
-      out.push('这是第一笔有数据的月份，之后就能和历史对比了。');
+      out.push(s.label + '没有记录生活费支出。');
     }
 
-    if (s.byPay && s.byPay.length) {
-      var ps = s.byPay.filter(function (p) { return p.amount > 0; }).map(function (p) {
-        var pv = pct(p.amount, s.total);
-        return p.name + ' ¥' + money(p.amount) + '（' + ((pv > 0 && pv < 1) ? '<1' : String(Math.round(pv))) + '%）';
-      });
-      if (ps.length) out.push('支付方式：' + ps.join('、') + '。');
-    }
-
-    var topItems = (s.byNote && s.byNote.length) ? s.byNote : s.byCat;
-    if (topItems && topItems.length) {
-      var cs = topItems.slice(0, 3).map(function (c) {
-        return c.name + ' ¥' + money(c.amount);
-      });
-      out.push('花得最多的是' + cs.join('、') + '。');
-    }
-
-    if (s.subItems.length) {
+    if (s.subItems && s.subItems.length) {
       var charged = s.subItems.filter(function (x) { return x.charge > 0; });
-      var line = '订阅 ' + s.subItems.length + ' 项，均摊到每月 ¥' + money(s.subTotal) + '。';
+      var line = '另：订阅 ' + s.subItems.length + ' 项（不计入生活费），月均摊 ¥' + money(s.subTotal) + '。';
       if (charged.length) {
         line += '本月实际扣款 ¥' + money(s.chargedTotal) + '（' + charged.map(function (x) {
           return x.name + ' ' + x.cycleName + ' ¥' + money(x.charge);
@@ -422,13 +437,6 @@
       out.push(line);
     }
 
-    var bigs = s.bigItems || [];
-    if (bigs.length) {
-      var names = bigs.slice(0, 3).map(function (b) {
-        return (b.note || catOf(b.cat).name) + ' ¥' + money(b.amount);
-      });
-      out.push('大额支出 ' + bigs.length + ' 笔：' + names.join('、') + (bigs.length > 3 ? ' 等' : '') + '。');
-    }
     return out.join('\n');
   }
 
@@ -441,16 +449,11 @@
       var m = ymOf(t.date);
       if (m && m < first) first = m;
     });
-    (state.subs || []).forEach(function (s) {
-      var m = ymOf(s.start);
-      if (m && m < first) first = m;
-    });
     var out = [];
     var ym = first;
     for (var i = 0; i < 120 && ym <= cur; i++) {
       var hasTx = txOfMonth(state.tx, ym).length > 0;
-      var hasSub = (state.subs || []).some(function (s) { return subShare(s, ym) > 0; });
-      if (hasTx || hasSub) out.push(ym);
+      if (hasTx) out.push(ym);
       ym = ymAdd(ym, 1);
     }
     return out.sort().reverse();
@@ -460,93 +463,120 @@
   function signature(state, ym) {
     var r = monthRange(ym);
     var tx = (state.tx || []).filter(function (t) { return t.date >= r.first && t.date <= r.last; })
-      .map(function (t) { return [t.id, t.date, round2(t.amount), t.pay, t.cat, t.big ? 1 : 0, t.note || '']; })
+      .map(function (t) { return [t.id, t.date, round2(t.amount), groupOfTx(t), t.big ? 1 : 0, t.note || '']; })
       .sort(function (a, b) { return String(a[0]) < String(b[0]) ? -1 : 1; });
     var subs = (state.subs || []).filter(function (s) {
       return s.start && s.start <= r.last;
     }).map(function (s) {
-      return [s.id, s.name, round2(s.amount), s.cycle, s.start, s.endDate || '', s.pay];
+      return [s.id, s.name, round2(s.amount), s.cycle, s.start, s.endDate || ''];
     }).sort(function (a, b) { return String(a[0]) < String(b[0]) ? -1 : 1; });
     return JSON.stringify([ym, tx, subs]);
   }
 
-  /* ---------------- 预算与快速记账 ---------------- */
+  /* ---------------- 三大类自动归类与快速记账 ---------------- */
 
-  var QUICK_CAT_RULES = [
-    { key: 'food', re: /早餐|早饭|午餐|午饭|晚餐|晚饭|宵夜|夜宵|外卖|食堂|饭|餐|面|粉|饺|包子|奶茶|咖啡|饮料|水|果汁|水果|零食|面包|蛋糕|KFC|kfc|肯德基|麦当劳|汉堡|炸鸡|火锅|烧烤|小吃|瑞幸|星巴克|茶/ },
-    { key: 'traffic', re: /地铁|公交|打车|滴滴|高德|出租|高铁|火车|机票|航班|骑行|单车|共享|停车|加油|油费|高速|过路/ },
-    { key: 'digital', re: /手机|电脑|平板|耳机|键盘|鼠标|显示器|内存|硬盘|SSD|充电|数据线|数码|配件|iPad|Mac|显卡/ },
-    { key: 'game', re: /游戏|Steam|steam|Switch|PS5|充值|氪金|皮肤|点卡|月卡/ },
-    { key: 'fun', re: /电影|KTV|ktv|演出|演唱会|门票|旅游|桌游|密室|剧本杀|酒吧|台球|展览|娱乐/ },
-    { key: 'study', re: /书|教材|课程|网课|学费|考试|报名|文具|打印|复印|资料|学习|笔记|词典/ },
-    { key: 'home', re: /房租|水费|电费|燃气|物业|宽带|网费|住宿|日用|纸巾|洗衣|洗发|牙膏|沐浴|家居|家具|维修/ },
-    { key: 'health', re: /药|医院|挂号|体检|看病|牙科|口罩|保健|创可贴|诊所|医疗/ },
-    { key: 'social', re: /红包|份子|礼物|请客|聚餐|生日|送礼|人情|转账/ },
-    { key: 'shop', re: /衣|裤|鞋|帽|包|淘宝|京东|拼多多|天猫|超市|囤货|购买|买|购物|护肤|化妆/ }
-  ];
+  var GAME_RE = /游戏|steam|switch|ns|ps5|ps4|psn|xbox|epic|3a|氪金|充值|点卡|皮肤|抽卡|通行证|战令|大月卡|小月卡|原神|崩铁|星铁|鸣潮|绝区零|王者|吃鸡|和平精英|英雄联盟|lol|csgo|cs2|valorant|瓦罗兰特|黑神话|悟空|法环|艾尔登|塞尔达|马里奥|任天堂|手柄|网吧|网咖|代练|dlc|加速器|uu加速|雷神|卡带|apex|dota|魔兽|暴雪|育碧|mc|我的世界|明日方舟|碧蓝|第五人格|三角洲|无畏契约/i;
+  var FOOD_RE = /饮食|早饭|早餐|午饭|午餐|晚饭|晚餐|宵夜|夜宵|外卖|食堂|干饭|吃饭|米饭|炒饭|盖饭|拌饭|饭|餐|面条|拉面|拌面|泡面|面|米粉|米线|螺蛳粉|河粉|粉|饺|馄饨|抄手|包子|馒头|油条|豆浆|粥|烧饼|煎饼|手抓饼|奶茶|咖啡|拿铁|美式|瑞幸|库迪|星巴克|喜茶|霸王茶姬|蜜雪|古茗|茶百道|一点点|沪上阿姨|椰奶|饮料|可乐|雪碧|矿泉水|苏打水|气泡水|果汁|酸奶|牛奶|水果|西瓜|草莓|葡萄|苹果|香蕉|橙子|零食|薯片|饼干|糖|巧克力|坚果|面包|吐司|蛋糕|甜品|布丁|冰淇淋|雪糕|kfc|肯德基|麦当劳|麦麦|金拱门|汉堡|塔斯汀|华莱士|必胜客|萨莉亚|披萨|炸鸡|鸡排|烧烤|烤串|撸串|火锅|串串|麻辣烫|冒菜|关东煮|烤肉|烤鱼|日料|寿司|刺身|轻食|沙拉|小吃|卤味|鸭脖|买菜|蔬菜|肉|鸡蛋|茶/i;
 
+  function classifyGroup(text, fallback) {
+    var s = String(text || '').trim();
+    if (!s) return fallback || 'life';
+    if (/^游戏\b|^游戏[:：\s]/.test(s) || GAME_RE.test(s)) return 'game';
+    if (/^饮食\b|^饮食[:：\s]/.test(s) || FOOD_RE.test(s)) return 'food';
+    if (/^生活\b|^生活[:：\s]/.test(s)) return 'life';
+    return fallback || 'life';
+  }
+
+  /* 兼容旧数据：优先使用已选大类，其次映射旧分类，再按备注自动识别 */
+  function groupOfTx(t) {
+    if (!t) return 'life';
+    if (t.group === 'food' || t.group === 'life' || t.group === 'game') return t.group;
+    if (t.cat === 'food') return 'food';
+    if (t.cat === 'game') return 'game';
+    if (t.note) return classifyGroup(t.note, 'life');
+    return 'life';
+  }
+
+  /* 保留 guessCategory 供旧调用/图标映射复用 */
   function guessCategory(name) {
-    var s = String(name || '');
-    for (var i = 0; i < QUICK_CAT_RULES.length; i++) {
-      if (QUICK_CAT_RULES[i].re.test(s)) return QUICK_CAT_RULES[i].key;
-    }
-    return 'other';
+    var g = classifyGroup(name, 'life');
+    return g;
   }
 
-  function detectPay(text) {
-    var s = String(text || '');
-    if (/支付宝|alipay/i.test(s)) return { key: 'alipay', rest: s.replace(/支付宝|alipay/ig, ' ') };
-    if (/微信|wechat|wx/i.test(s)) return { key: 'wechat', rest: s.replace(/微信|wechat|wx/ig, ' ') };
-    if (/工商银行卡|工行卡|工商银行|工行|icbc/i.test(s)) return { key: 'icbc', rest: s.replace(/工商银行卡|工行卡|工商银行|工行|icbc/ig, ' ') };
-    return { key: null, rest: s };
-  }
-
-  /* 解析自然语言快速记账：支持单笔/多笔自动拆单（例如："晚饭 35 零食 12" 或 "午饭23, 奶茶12"） */
+  /* 解析自然语言快速记账：支持单笔/多笔自动拆单与自动归类（饮食 / 生活 / 游戏） */
   function parseQuickInput(text, opts) {
     var o = opts || {};
-    var defaultPay = o.defaultPay || 'alipay';
     var bigThreshold = typeof o.bigThreshold === 'number' ? o.bigThreshold : 500;
     var raw = String(text || '').trim();
     if (!raw) return [];
 
-    // 先剔除“自动拆单”等口语提示（以防误粘贴）和全局支付方式
-    var payInfo = detectPay(raw);
-    var pay = payInfo.key || defaultPay;
-    var cleaned = payInfo.rest.replace(/[¥￥元块]/g, ' ');
+    function pushItem(rawNote, amt) {
+      var a = round2(Number(amt));
+      if (!a || a <= 0) return;
+      var s = String(rawNote || '').trim();
+      var explicit = null;
+      var note = s;
+      var pm = s.match(/^(游戏|饮食|生活)[\s:：]+(.+)$/);
+      if (pm) {
+        explicit = pm[1] === '游戏' ? 'game' : (pm[1] === '饮食' ? 'food' : 'life');
+        note = pm[2].trim();
+      }
+      var group = explicit || classifyGroup(note, 'life');
+      items.push({
+        note: note || (explicit ? groupOf(group).name : '未备注'),
+        amount: a,
+        group: group,
+        big: a >= bigThreshold
+      });
+    }
 
-    // 匹配「名称 金额」或「金额 名称」组合，支持中文/英文逗号、顿号、分号、空格分隔
+    var cleaned = raw.replace(/[¥￥元块]/g, ' ');
     var chunks = cleaned.split(/[,，、;；\n]+/);
     var items = [];
-    var pairRe = /([^\d\s]+)\s*(\d+(?:\.\d{1,2})?)|(\d+(?:\.\d{1,2})?)\s*([^\d\s]+)/g;
+    var numOnly = /^\d+(?:\.\d{1,2})?$/;
 
     chunks.forEach(function (chunk) {
       var seg = chunk.trim();
       if (!seg) return;
-      pairRe.lastIndex = 0;
-      var matchedAny = false;
-      var m;
-      while ((m = pairRe.exec(seg)) !== null) {
-        matchedAny = true;
-        var note = (m[1] || m[4] || '').trim();
-        var amt = round2(Number(m[2] || m[3]));
-        if (!amt || amt <= 0) continue;
-        items.push({
-          note: note || '未备注',
-          amount: amt,
-          pay: pay,
-          big: amt >= bigThreshold
-        });
-      }
-      if (!matchedAny && /^\d+(?:\.\d{1,2})?$/.test(seg)) {
-        var solo = round2(Number(seg));
-        if (solo > 0) {
-          items.push({
-            note: '未备注',
-            amount: solo,
-            pay: pay,
-            big: solo >= bigThreshold
-          });
+      var tokens = seg.split(/\s+/);
+      var buf = [];
+      for (var i = 0; i < tokens.length; i++) {
+        var tk = tokens[i];
+        var next = tokens[i + 1];
+        if (numOnly.test(tk)) {
+          if (buf.length) {
+            pushItem(buf.join(' '), tk);
+            buf = [];
+          } else if (next && !numOnly.test(next) && !/\d/.test(next)) {
+            pushItem(next, tk);
+            i++;
+          } else {
+            pushItem('', tk);
+          }
+          continue;
         }
+        // 中文+数字紧贴（如「午饭23」「奶茶12.5」），或英文+金额且后面不再跟纯数字（如「kfc50」，但不误拆「ps5 300」）
+        var tailCn = tk.match(/^(.+[^\dA-Za-z])(\d+(?:\.\d{1,2})?)$/);
+        if (tailCn) {
+          buf.push(tailCn[1]);
+          pushItem(buf.join(' '), tailCn[2]);
+          buf = [];
+          continue;
+        }
+        var headNum = tk.match(/^(\d+(?:\.\d{1,2})?)([^\dA-Za-z].*)$/);
+        if (headNum) {
+          pushItem(buf.concat([headNum[2]]).join(' '), headNum[1]);
+          buf = [];
+          continue;
+        }
+        var tailEn = tk.match(/^([A-Za-z]{2,})(\d+(?:\.\d{1,2})?)$/);
+        if (tailEn && !(next && numOnly.test(next))) {
+          buf.push(tailEn[1]);
+          pushItem(buf.join(' '), tailEn[2]);
+          buf = [];
+          continue;
+        }
+        buf.push(tk);
       }
     });
     return items;
@@ -627,7 +657,8 @@
   }
 
   return {
-    PAYS: PAYS, CATS: CATS, CYCLES: CYCLES,
+    GROUPS: GROUPS, PAYS: PAYS, CATS: CATS, CYCLES: CYCLES,
+    groupOf: groupOf, groupOfTx: groupOfTx, classifyGroup: classifyGroup,
     payOf: payOf, catOf: catOf, cycleOf: cycleOf, displayNote: displayNote,
     ymd: ymd, parseYMD: parseYMD, todayStr: todayStr, addDays: addDays,
     addMonthsClamped: addMonthsClamped, diffDays: diffDays,
