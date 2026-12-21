@@ -175,6 +175,7 @@ async function main() {
   await evaluate("(function(){location.hash='#/summary';return 1})()");
   await sleep(300);
   check('统计总览含近 6 个月趋势图', await evaluate("document.querySelectorAll('.trend-col').length === 6"));
+  check('统计总览含每日热力日历与排行', await evaluate("document.querySelectorAll('.cal-cell:not(.blank)').length >= 28 && document.querySelectorAll('.stat-kpi > div').length === 3"));
   const cur = await evaluate("(function(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')})()");
   await evaluate("(function(){location.hash='#/month/" + cur + "';return 1})()");
   await sleep(350);
@@ -275,7 +276,7 @@ async function main() {
   await shot('subs-dark');
   await nav(APP + '?demo=1#/summary');
   await sleep(250);
-  await shot('summary-dark');
+  await shot('summary-dark', true);
   await nav(APP + '?demo=1#/month/' + demoCur);
   await sleep(250);
   await shot('month-dark', true);

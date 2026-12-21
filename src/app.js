@@ -18,7 +18,9 @@
     listYM: J.ymOf(J.todayStr()),
     lastDate: J.todayStr(),
     filter: 'all',
-    monthYM: null
+    monthYM: null,
+    statScope: 'month',  // month | year
+    statDay: null
   };
   var toastTimer = null;
 
@@ -802,6 +804,14 @@
       }
     });
     var yearAvg = yearCount > 0 ? J.round2(yearTotal / yearCount) : 0;
+    var curLive = J.monthStats(state, cur);
+
+    // 本月核心指标：日均 / 单笔最高 / 笔数
+    var maxTx = null;
+    curLive.tx.forEach(function (t) {
+      if (!maxTx || Number(t.amount) > Number(maxTx.amount)) maxTx = t;
+    });
+    var actSubsCount = activeSubs().length;
 
     // 近 6 个月趋势柱状图（按时间正序）
     var trendYMs = [];
@@ -820,6 +830,103 @@
         '<span class="trend-m">' + d.label + '</span>' +
       '</a>';
     }).join('');
+
+    // 本月每日消费热力日历（周一为首列）
+    var r = J.monthRange(cur);
+    var pFirst = J.parseYMD(r.first);
+    var firstDow = new Date(Date.UTC(pFirst.y, pFirst.m - 1, 1)).getUTCDay(); // 0=日..6=六
+    var leadBlanks = (firstDow + 6) % 7;
+    var byDay = {}, byDayCnt = {};
+    curLive.tx.forEach(function (t) {
+      byDay[t.date] = (byDay[t.date] || 0) + (Number(t.amount) || 0);
+      byDayCnt[t.date] = (byDayCnt[t.date] || 0) + 1;
+    });
+    var dayVals = Object.keys(byDay).map(function (k) { return byDay[k]; });
+    var maxDayAmt = Math.max.apply(null, dayVals.concat([1]));
+    var peakDate = null, peakAmt = 0;
+    Object.keys(byDay).forEach(function (d) {
+      if (byDay[d] > peakAmt) { peakAmt = byDay[d]; peakDate = d; }
+    });
+    var todayDayNum = Number(today.slice(8, 10)) || 1;
+    var zeroDays = 0;
+    var calCells = [];
+    for (var b = 0; b < leadBlanks; b++) calCells.push('<span class="cal-cell blank"></span>');
+    for (var day = 1; day <= r.days; day++) {
+      var ds = cur + '-' + (day < 10 ? '0' : '') + day;
+      var amt = byDay[ds] || 0;
+      var isFuture = ds > today;
+      if (!isFuture && amt <= 0) zeroDays++;
+      var lv = '';
+      if (amt > 0) {
+        var ratio = amt / maxDayAmt;
+        lv = ratio >= 0.65 ? ' lv3' : (ratio >= 0.25 ? ' lv2' : ' lv1');
+      }
+      var cls = 'cal-cell' + lv + (ds === today ? ' today' : '') + (isFuture ? ' future' : '') + (ui.statDay === ds ? ' sel' : '');
+      calCells.push('<button type="button" class="' + cls + '" data-act="stat-day" data-day="' + ds + '">' + day + '</button>');
+    }
+    var selDay = ui.statDay && ui.statDay.slice(0, 7) === cur ? ui.statDay : (peakDate || today);
+    var selAmt = byDay[selDay] || 0;
+    var selCnt = byDayCnt[selDay] || 0;
+    var calDetail = selAmt > 0
+      ? '<b>' + dayLabel(selDay) + '</b> · ' + selCnt + ' 笔 · ¥' + J.money(selAmt)
+      : '<b>' + dayLabel(selDay) + '</b> · 无支出';
+
+    // 支出排行 TOP 5（支持切换 本月 / 今年）
+    var scope = ui.statScope === 'year' ? 'year' : 'month';
+    var topNotes = [];
+    var scopeTotal = 0;
+    if (scope === 'month') {
+      topNotes = curLive.byNote || [];
+      scopeTotal = curLive.total;
+    } else {
+      var ymMap = {}, ySubTotal = 0;
+      state.tx.forEach(function (t) {
+        if (!t.date || t.date.slice(0, 4) !== year) return;
+        var lbl = J.displayNote(t);
+        var k = lbl.toLowerCase();
+        if (!ymMap[k]) ymMap[k] = { key: k, name: lbl, amount: 0, count: 0 };
+        ymMap[k].amount += Number(t.amount) || 0;
+        ymMap[k].count += 1;
+      });
+      months.forEach(function (ym) {
+        if (ym.slice(0, 4) === year) ySubTotal += (statsByYM[ym].subTotal || 0);
+      });
+      if (ySubTotal > 0) ymMap['__sub__'] = { key: '__sub__', name: '订阅均摊', amount: J.round2(ySubTotal), count: actSubsCount, isSub: true };
+      topNotes = Object.keys(ymMap).map(function (k) {
+        var it = ymMap[k];
+        return { key: it.key, name: it.name, amount: J.round2(it.amount), count: it.count, isSub: !!it.isSub };
+      }).filter(function (x) { return x.amount > 0; }).sort(function (a, b) { return b.amount - a.amount; });
+      scopeTotal = yearTotal;
+    }
+    var maxNoteAmt = Math.max.apply(null, topNotes.map(function (n) { return n.amount; }).concat([1]));
+    var topNoteBars = topNotes.length
+      ? topNotes.slice(0, 5).map(function (n) {
+          return '<div class="barline">' +
+            '<div class="bar-top"><b>' + noteIcon(n.name, n.isSub) + esc(n.name) +
+              (n.count > 1 ? '<span class="bar-sub">' + n.count + '笔</span>' : '') +
+            '</b><span>¥' + J.money(n.amount) + ' · ' + pctText(n.amount, scopeTotal) + '%</span></div>' +
+            '<div class="bar"><i style="width:' + Math.max(4, n.amount / maxNoteAmt * 100) + '%"></i></div>' +
+          '</div>';
+        }).join('')
+      : '<div class="home-empty" style="padding:10px 0">暂无支出记录</div>';
+
+    // 支付方式分布（本月）
+    var activePays = (curLive.byPay || []).filter(function (p) { return p.amount > 0; });
+    var paySection = '';
+    if (activePays.length) {
+      var payStack = activePays.map(function (p) {
+        var w = curLive.total > 0 ? Math.max(4, Math.round((p.amount / curLive.total) * 1000) / 10) : 0;
+        return '<i style="width:' + w + '%;background:' + p.color + ';opacity:.78"></i>';
+      }).join('');
+      var payLegend = activePays.map(function (p) {
+        return '<span>' + payDot(p.key) + esc(p.short) + ' <small>¥' + J.moneyShort(p.amount) + ' · ' + pctText(p.amount, curLive.total) + '%</small></span>';
+      }).join('');
+      paySection = '<div class="section-block">' +
+        '<h3>本月支付方式 <span>¥' + J.money(curLive.total) + '</span></h3>' +
+        '<div class="stack-bar" style="margin:2px 0 4px">' + payStack + '</div>' +
+        '<div class="pay-legend">' + payLegend + '</div>' +
+      '</div>';
+    }
 
     var cards = months.map(function (ym) {
       var saved = state.summaries[ym];
@@ -847,11 +954,35 @@
         '<div class="stat-hero-num">¥' + J.money(yearTotal) + '</div>' +
         '<div class="stat-hero-sub">共 ' + yearCount + ' 个月 · 月均 ¥' + J.money(yearAvg) + '</div>' +
       '</div>' +
+      '<div class="stat-kpi">' +
+        '<div><small>本月日均</small><b>¥' + J.money(curLive.daily) + '</b><span>已过 ' + todayDayNum + ' 天</span></div>' +
+        '<div><small>本月最高单笔</small><b>' + (maxTx ? '¥' + J.moneyShort(maxTx.amount) : '¥0') + '</b><span>' + (maxTx ? esc(J.displayNote(maxTx)) : '暂无') + '</span></div>' +
+        '<div><small>本月笔数</small><b>' + curLive.txCount + ' 笔</b><span>' + actSubsCount + ' 项订阅</span></div>' +
+      '</div>' +
       '<div class="trend-wrap">' +
         '<div class="trend-head"><span>近 6 个月趋势</span><span>点击月份看详情</span></div>' +
         '<div class="trend-bars">' + trendBars + '</div>' +
       '</div>' +
-      cards +
+      '<div class="cal-section">' +
+        '<div class="cal-head"><b>' + J.ymLabel(cur) + ' 每日节律</b><span>' + zeroDays + ' 天无支出</span></div>' +
+        '<div class="cal-wk"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>' +
+        '<div class="cal-grid">' + calCells.join('') + '</div>' +
+        '<div class="cal-foot"><span>' + calDetail + '</span>' + (peakDate ? '<span>峰值 ' + dayLabel(peakDate) + ' · ¥' + J.moneyShort(peakAmt) + '</span>' : '') + '</div>' +
+      '</div>' +
+      '<div class="section-block">' +
+        '<h3>支出排行 · 前 5 项' +
+          '<span class="scope-tabs">' +
+            '<button type="button" data-act="stat-scope" data-scope="month" class="' + (scope === 'month' ? 'on' : '') + '">本月</button>' +
+            '<button type="button" data-act="stat-scope" data-scope="year" class="' + (scope === 'year' ? 'on' : '') + '">今年</button>' +
+          '</span>' +
+        '</h3>' +
+        topNoteBars +
+      '</div>' +
+      paySection +
+      '<div class="section-block">' +
+        '<h3>月度归档 <span>' + months.length + ' 个月</span></h3>' +
+        cards +
+      '</div>' +
     '</div>';
   }
 
@@ -1343,6 +1474,14 @@
     },
     'filter': function (el) {
       ui.filter = el.getAttribute('data-filter');
+      render();
+    },
+    'stat-scope': function (el) {
+      ui.statScope = el.getAttribute('data-scope') === 'year' ? 'year' : 'month';
+      render();
+    },
+    'stat-day': function (el) {
+      ui.statDay = el.getAttribute('data-day');
       render();
     },
     'open-tx': function (el) { openTxSheet(el.getAttribute('data-id')); },

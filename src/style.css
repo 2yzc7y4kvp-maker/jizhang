@@ -443,9 +443,24 @@ input[type="date"] { min-width: 0; }
 }
 .stat-hero-sub { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+.stat-kpi {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  padding: 12px 0; border-top: 1px solid var(--line2);
+}
+.stat-kpi div { min-width: 0; }
+.stat-kpi div + div { padding-left: 12px; border-left: 1px solid var(--line2); }
+.stat-kpi small { display: block; font-size: 11.5px; color: var(--muted); }
+.stat-kpi b {
+  display: block; font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums;
+  margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.stat-kpi span {
+  display: block; font-size: 11px; color: var(--muted); margin-top: 1px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
 .trend-wrap {
-  padding: 12px 0 16px; border-top: 1px solid var(--line2); border-bottom: 1px solid var(--line2);
-  margin-bottom: 8px;
+  padding: 14px 0 16px; border-top: 1px solid var(--line2);
 }
 .trend-head {
   display: flex; align-items: baseline; justify-content: space-between;
@@ -453,7 +468,7 @@ input[type="date"] { min-width: 0; }
 }
 .trend-bars {
   display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; align-items: end;
-  height: 112px;
+  height: 108px;
 }
 .trend-col {
   display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
@@ -465,7 +480,7 @@ input[type="date"] { min-width: 0; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
 }
 .trend-bar-track {
-  width: 100%; max-width: 28px; height: 68px; display: flex; align-items: flex-end;
+  width: 100%; max-width: 28px; height: 64px; display: flex; align-items: flex-end;
 }
 .trend-bar {
   width: 100%; border-radius: 6px 6px 3px 3px; background: var(--track);
@@ -474,6 +489,51 @@ input[type="date"] { min-width: 0; }
 .trend-col.cur .trend-bar { background: var(--accent); }
 .trend-col.cur .trend-val, .trend-col.cur .trend-m { color: var(--ink); font-weight: 600; }
 .trend-m { font-size: 11px; color: var(--muted); }
+
+/* 本月每日消费热力格 */
+.cal-section { padding: 14px 0 16px; border-top: 1px solid var(--line2); }
+.cal-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: 12px; color: var(--muted); margin-bottom: 10px;
+}
+.cal-head b { color: var(--ink2); font-weight: 600; font-size: 12.5px; }
+.cal-head span { font-variant-numeric: tabular-nums; }
+.cal-wk {
+  display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px;
+  margin-bottom: 5px; text-align: center; font-size: 10.5px; color: var(--muted);
+}
+.cal-grid {
+  display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px;
+}
+.cal-cell {
+  aspect-ratio: 1 / 0.86; border-radius: 8px; background: var(--line2);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--muted);
+  border: 1px solid transparent; padding: 0;
+}
+.cal-cell.blank { background: transparent; pointer-events: none; }
+.cal-cell.future { opacity: .38; }
+.cal-cell.lv1 { background: color-mix(in srgb, var(--accent) 22%, var(--bg)); color: var(--ink); }
+.cal-cell.lv2 { background: color-mix(in srgb, var(--accent) 48%, var(--bg)); color: var(--ink); font-weight: 600; }
+.cal-cell.lv3 { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.cal-cell.today { border-color: var(--accent); }
+.cal-cell.sel { box-shadow: 0 0 0 1.5px var(--ink); }
+.cal-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 9px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.cal-foot b { color: var(--ink); font-weight: 600; }
+
+/* 统计页内轻量切换与支付比例 */
+.scope-tabs { display: inline-flex; gap: 10px; }
+.scope-tabs button { font-size: 12px; color: var(--muted); padding: 0; }
+.scope-tabs button.on { color: var(--accent); font-weight: 650; }
+.pay-legend {
+  display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px;
+  font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums;
+}
+.pay-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.pay-legend small { color: var(--muted); }
 
 .mcard {
   display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
