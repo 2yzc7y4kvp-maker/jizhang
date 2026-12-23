@@ -288,6 +288,79 @@ input[type="date"] { min-width: 0; }
 .qtag.g-food { background: var(--g-food-soft); color: var(--g-food); }
 .qtag.g-life { background: var(--g-life-soft); color: var(--g-life); }
 .qtag.g-game { background: var(--g-game-soft); color: var(--g-game); }
+.qtag.g-recharge { background: var(--accent-soft); color: var(--accent); }
+
+/* 首页储值卡快捷条（仅在有储值卡时展示） */
+.card-strip {
+  display: flex; gap: 8px; overflow-x: auto; padding: 0 0 14px;
+  scrollbar-width: none;
+}
+.card-strip::-webkit-scrollbar { display: none; }
+.card-pill {
+  flex: none; display: inline-flex; align-items: center; gap: 7px;
+  padding: 7px 11px; border-radius: 11px;
+  background: transparent; border: 1px solid var(--line);
+  font-size: 12.5px; color: var(--ink2);
+}
+.card-pill:active { border-color: var(--accent); }
+.card-pill b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.card-pill .cdot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.card-pill.g-food .cdot { background: var(--g-food); }
+.card-pill.g-life .cdot { background: var(--g-life); }
+.card-pill.g-game .cdot { background: var(--g-game); }
+
+.row-cardtag {
+  font-size: 10px; font-weight: 550; padding: 1px 5px; border-radius: 4px;
+  background: var(--line2); color: var(--muted); flex: none; line-height: 1.4;
+}
+
+/* 储值卡列表项（订阅/储值卡页） */
+.svcard {
+  padding: 13px 0; border-bottom: 1px solid var(--line2);
+}
+.svcard-main {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+}
+.svcard-main:active { opacity: .7; }
+.svcard-info { flex: 1; min-width: 0; }
+.svcard-name {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 15.5px; font-weight: 650; color: var(--ink);
+}
+.svcard-meta { font-size: 12px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.svcard-bal {
+  font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--ink); flex: none;
+}
+.svcard-bal.low { color: var(--warn); }
+.svcard-acts {
+  display: flex; gap: 8px; margin-top: 10px;
+}
+.svcard-btn {
+  flex: 1; height: 34px; border-radius: 9px; font-size: 13px; font-weight: 600;
+  border: 1px solid var(--line); color: var(--ink2);
+  display: flex; align-items: center; justify-content: center;
+}
+.svcard-btn.accent {
+  background: var(--accent-soft); border-color: transparent; color: var(--accent);
+}
+.svcard-btn:active { opacity: .75; }
+
+.card-pick { display: flex; flex-wrap: wrap; gap: 7px; }
+.card-pick button {
+  padding: 7px 11px; border-radius: 10px; border: 1px solid var(--line);
+  font-size: 13px; color: var(--ink2);
+}
+.card-pick button.on {
+  border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600;
+}
+
+.reconcile-preview {
+  margin-top: 10px; padding: 10px 12px; border-radius: 11px;
+  background: var(--accent-soft); color: var(--accent);
+  font-size: 12.5px; line-height: 1.5; font-variant-numeric: tabular-nums;
+}
+.reconcile-preview.warn { background: var(--warn-soft); color: var(--warn); }
 .row-amt {
   font-size: 14.5px; font-weight: 600; color: var(--ink);
   font-variant-numeric: tabular-nums; flex: none; margin-left: 8px;

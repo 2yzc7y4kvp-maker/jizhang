@@ -10,6 +10,7 @@
   var demoMode = false;
   var ui = {
     mode: 'tx',          // tx | sub
+    subTab: 'subs',      // subs | cards
     group: 'food',       // food | life | game
     subCycle: 'monthly',
     homeYM: J.ymOf(J.todayStr()),
@@ -186,6 +187,13 @@
       b.addEventListener('click', function () {
         var scope = b.getAttribute('data-scope');
         $$('[data-scope="' + scope + '"][data-group]', root).forEach(function (x) { x.classList.remove('on'); });
+        b.classList.add('on');
+      });
+    });
+    $$('[data-cardpick]', root).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var scope = b.getAttribute('data-scope');
+        $$('[data-scope="' + scope + '"][data-cardpick]', root).forEach(function (x) { x.classList.remove('on'); });
         b.classList.add('on');
       });
     });
@@ -371,6 +379,10 @@
         '</div>' +
         '<div class="quick-preview empty" id="quickPreview"></div>' +
       '</section>' +
+      (state.cards && state.cards.length ? '<div class="card-strip">' + state.cards.map(function (c) {
+        return '<button type="button" class="card-pill g-' + c.defaultGroup + '" data-act="open-card" data-id="' + esc(c.id) + '">' +
+          '<span class="cdot"></span>' + esc(c.name) + ' <b>¥' + J.money(c.balance) + '</b></button>';
+      }).join('') + '</div>' : '') +
       '<section class="home-bills">' + listHtml + '</section>' +
     '</div>';
   }
@@ -384,19 +396,25 @@
     function refreshPreview() {
       if (!prev) return;
       var items = J.parseQuickInput(input.value, {
-        bigThreshold: state.settings.bigThreshold || 500
+        bigThreshold: state.settings.bigThreshold || 500,
+        cards: state.cards || []
       });
       if (!items.length) {
         prev.innerHTML = '';
         prev.classList.add('empty');
         return;
       }
+      function fmtOne(x) {
+        if (x.kind === 'recharge') {
+          return '<span class="qtag g-recharge">充值</span>' + esc(x.cardName) + ' +¥' + J.moneyShort(x.amount) + '（不计生活费）';
+        }
+        return '<span class="qtag g-' + x.group + '">' + J.groupOf(x.group).name + '</span>' + esc(x.note) + ' ¥' + J.moneyShort(x.amount) +
+          (x.cardName ? ' · 扣' + esc(x.cardName) : '');
+      }
       var sum = items.reduce(function (a, b) { return a + b.amount; }, 0);
       prev.innerHTML = items.length > 1
-        ? '拆为 ' + items.length + ' 笔 · ¥' + J.money(sum) + '：' + items.map(function (x) {
-            return '<span class="qtag g-' + x.group + '">' + J.groupOf(x.group).name + '</span>' + esc(x.note) + ' ¥' + J.moneyShort(x.amount);
-          }).join(' · ')
-        : '<span class="qtag g-' + items[0].group + '">' + J.groupOf(items[0].group).name + '</span>' + esc(items[0].note) + ' · ¥' + J.money(items[0].amount);
+        ? '拆为 ' + items.length + ' 笔 · ¥' + J.money(sum) + '：' + items.map(fmtOne).join(' · ')
+        : fmtOne(items[0]);
       prev.classList.remove('empty');
     }
 
@@ -404,7 +422,8 @@
       var raw = (input.value || '').trim();
       if (!raw) { input.focus(); return; }
       var items = J.parseQuickInput(raw, {
-        bigThreshold: state.settings.bigThreshold || 500
+        bigThreshold: state.settings.bigThreshold || 500,
+        cards: state.cards || []
       });
       if (!items.length) {
         toast('没识别出金额，试试「晚饭 35 零食 12」');
@@ -414,10 +433,17 @@
       var today = J.todayStr();
       var date = ui.homeYM === J.ymOf(today) ? today : (ui.homeYM + '-01');
       var now = Date.now();
-      var total = 0;
+      var txCount = 0, txTotal = 0, recCount = 0, recTotal = 0;
       items.forEach(function (it, idx) {
-        total += it.amount;
-        state.tx.push({
+        if (it.kind === 'recharge') {
+          J.rechargeCard(state, it.cardId, it.amount, date, it.note);
+          recCount++;
+          recTotal += it.amount;
+          return;
+        }
+        txCount++;
+        txTotal += it.amount;
+        var txObj = {
           id: J.uid() + idx,
           date: date,
           amount: it.amount,
@@ -425,14 +451,26 @@
           note: it.note,
           big: !!it.big,
           at: now + idx
-        });
+        };
+        if (it.cardId) {
+          txObj.cardId = it.cardId;
+          J.adjustCardForTx(state, null, 0, it.cardId, it.amount);
+        }
+        state.tx.push(txObj);
       });
       ui.listYM = ui.homeYM;
       save();
       input.value = '';
-      toast(items.length > 1
-        ? '已记 ' + items.length + ' 笔 · ¥' + J.money(total)
-        : '已记入' + J.groupOf(items[0].group).name + ' · ' + items[0].note + ' ¥' + J.money(total));
+      if (recCount && !txCount) {
+        var c0 = J.cardOf(state, items[0].cardId);
+        toast(items[0].cardName + ' 已充值 ¥' + J.money(recTotal) + (c0 ? '（余额 ¥' + J.money(c0.balance) + '）' : ''));
+      } else if (recCount && txCount) {
+        toast('充值 ¥' + J.money(recTotal) + '，记账 ' + txCount + ' 笔 ¥' + J.money(txTotal));
+      } else if (txCount > 1) {
+        toast('已记 ' + txCount + ' 笔 · ¥' + J.money(txTotal));
+      } else {
+        toast('已记入' + J.groupOf(items[0].group).name + ' · ' + items[0].note + ' ¥' + J.money(txTotal) + (items[0].cardName ? '（扣' + items[0].cardName + '）' : ''));
+      }
       render();
     }
 
@@ -488,6 +526,20 @@
     '</div>';
   }
 
+  function cardPickHtml(selectedId, scope) {
+    if (!state.cards || !state.cards.length) return '';
+    return '<div class="field">' +
+      '<div class="flabel">扣款方式（选储值卡会自动扣余额）</div>' +
+      '<div class="card-pick">' +
+        '<button type="button" data-cardpick="" data-scope="' + scope + '" class="' + (!selectedId ? 'on' : '') + '">普通支出</button>' +
+        state.cards.map(function (c) {
+          return '<button type="button" data-cardpick="' + esc(c.id) + '" data-scope="' + scope + '" class="' + (selectedId === c.id ? 'on' : '') + '">' +
+            esc(c.name) + '（¥' + J.moneyShort(c.balance) + '）</button>';
+        }).join('') +
+      '</div>' +
+    '</div>';
+  }
+
   function txFormHtml(today) {
     var th = state.settings.bigThreshold || 500;
     return '' +
@@ -503,6 +555,7 @@
         '<label class="fbox"><span>备注</span><input id="txNote" placeholder="例如：KFC、Steam、地铁" maxlength="40" autocomplete="off"></label>' +
         '<label class="fbox"><span>日期</span><input id="txDate" type="date" value="' + today + '"></label>' +
       '</div>' +
+      cardPickHtml('', 'tx') +
       '<div class="switch-row">' +
         '<div class="sw-text"><b>特别支出 / 大额</b><small>超过 ¥' + th + ' 自动勾上，月统计里单独列出</small></div>' +
         '<button type="button" class="switch" id="txBig" aria-pressed="false"><i></i></button>' +
@@ -541,11 +594,13 @@
     var label = J.displayNote(t);
     var gk = J.groupOfTx(t);
     var g = J.groupOf(gk);
+    var card = t.cardId ? J.cardOf(state, t.cardId) : null;
     return '<button type="button" class="row"' + (noAct ? '' : ' data-act="open-tx" data-id="' + esc(t.id) + '"') + '>' +
       '<span class="cat-ico g-' + gk + '">' + groupIcon(gk, label) + '</span>' +
       '<div class="row-main">' +
         '<span class="row-title">' + esc(label) + '</span>' +
         '<span class="row-cat g-' + gk + '">' + g.name + '</span>' +
+        (card ? '<span class="row-cardtag">' + esc(card.name) + '</span>' : '') +
         (t.big ? '<span class="badge">大额</span>' : '') +
       '</div>' +
       '<span class="row-amt">¥' + J.money(t.amount) + '</span>' +
@@ -609,8 +664,9 @@
       var date = $('#txDate').value;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = J.todayStr();
       var group = getChoice(root, 'tx', 'group') || 'life';
+      var cardId = getChoice(root, 'tx', 'cardpick') || '';
       var note = ($('#txNote').value || '').trim() || J.groupOf(group).name;
-      state.tx.push({
+      var txObj = {
         id: J.uid(),
         date: date,
         amount: amt,
@@ -618,12 +674,18 @@
         note: note,
         big: big.classList.contains('on'),
         at: Date.now()
-      });
+      };
+      if (cardId) {
+        txObj.cardId = cardId;
+        J.adjustCardForTx(state, null, 0, cardId, amt);
+      }
+      state.tx.push(txObj);
       ui.group = group;
       ui.lastDate = date;
       ui.listYM = J.ymOf(date);
       save();
-      toast('已记入' + J.groupOf(group).name + ' · ' + note + ' ¥' + J.money(amt));
+      var card = cardId ? J.cardOf(state, cardId) : null;
+      toast('已记入' + J.groupOf(group).name + ' · ' + note + ' ¥' + J.money(amt) + (card ? '（扣' + card.name + '）' : ''));
       render();
     });
 
@@ -731,7 +793,50 @@
     return state.subs.filter(function (s) { return !(s.endDate && s.endDate < today); });
   }
 
+  function viewCardsInner() {
+    var cards = state.cards || [];
+    var totalBal = J.cardsTotalBalance(state);
+    var listHtml = cards.map(function (c) {
+      var g = J.groupOf(c.defaultGroup);
+      var recs = c.recharges || [];
+      var lastRec = recs.length ? recs[recs.length - 1] : null;
+      return '<div class="svcard">' +
+        '<button type="button" class="svcard-main" data-act="open-card" data-id="' + esc(c.id) + '">' +
+          '<span class="cat-ico g-' + c.defaultGroup + '">' + iconSvg(c.defaultGroup) + '</span>' +
+          '<div class="svcard-info">' +
+            '<div class="svcard-name">' + esc(c.name) + ' <span class="row-cat g-' + c.defaultGroup + '">默认' + g.name + '</span></div>' +
+            '<div class="svcard-meta">' + (lastRec ? '上次充值 ' + lastRec.date + ' ¥' + J.moneyShort(lastRec.amount) : '点击卡片编辑或查看记录') + '</div>' +
+          '</div>' +
+          '<span class="svcard-bal' + (c.balance < 30 ? ' low' : '') + '">¥' + J.money(c.balance) + '</span>' +
+        '</button>' +
+        '<div class="svcard-acts">' +
+          '<button type="button" class="svcard-btn accent" data-act="card-recharge" data-id="' + esc(c.id) + '">充值</button>' +
+          '<button type="button" class="svcard-btn" data-act="card-reconcile" data-id="' + esc(c.id) + '">校准余额</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    return '' +
+      '<div class="sub-hero">' +
+        '<div class="sub-hero-label">储值卡总余额（充值不计入生活费）</div>' +
+        '<div class="hero-num">¥' + J.money(totalBal) + '</div>' +
+        '<div class="hero-sub">' + cards.length + ' 张卡片 · 刷卡消费或校准差额时计入生活费</div>' +
+      '</div>' +
+      '<div class="section-title"><span>我的储值卡</span><button data-act="new-card">＋ 添加卡片</button></div>' +
+      (listHtml || '<div class="empty" style="padding:26px 0"><p>还没有储值卡（如校园卡、饭卡、交通卡）</p><button class="primary sm" style="max-width:200px;margin:0 auto" data-act="new-card">＋ 添加一张</button></div>') +
+      '<div class="tip">往储值卡充值属于内部划转，不扣当月预算。首页快速记账支持直接输入「校园卡 充值 200」或「校园卡 食堂 15」，也可以隔几天点「校准余额」自动把差额补记为生活费。</div>';
+  }
+
   function viewSubs() {
+    var seg = '<div class="seg mode-seg" style="margin-bottom:8px">' +
+      '<button type="button" data-act="sub-tab" data-subtab="subs" class="' + (ui.subTab !== 'cards' ? 'on' : '') + '">订阅</button>' +
+      '<button type="button" data-act="sub-tab" data-subtab="cards" class="' + (ui.subTab === 'cards' ? 'on' : '') + '">储值卡' + (state.cards && state.cards.length ? ' · ' + state.cards.length : '') + '</button>' +
+    '</div>';
+
+    if (ui.subTab === 'cards') {
+      return '<div class="screen">' + seg + viewCardsInner() + '</div>';
+    }
+
     var today = J.todayStr();
     var act = activeSubs();
     var monthly = act.reduce(function (a, s) { return a + J.subMonthly(s); }, 0);
@@ -766,6 +871,7 @@
     }).join('');
 
     return '<div class="screen">' +
+      seg +
       '<div class="sub-hero">' +
         '<div class="sub-hero-label">每月订阅成本（独立统计 · 不计入生活费）</div>' +
         '<div class="hero-num">¥' + J.money(monthly) + '<span>/ 月</span></div>' +
@@ -1251,6 +1357,7 @@
     if (!t) return;
     var curNote = J.displayNote(t);
     var curGroup = J.groupOfTx(t);
+    var curCardId = t.cardId || '';
     var mask = openMask(
       '<div class="handle"></div>' +
       '<h3>改这笔</h3>' +
@@ -1262,6 +1369,7 @@
         '<label class="fbox"><span>备注</span><input id="shNote" maxlength="40" placeholder="例如：KFC、Steam" value="' + esc(curNote === '未备注' ? '' : curNote) + '"></label>' +
         '<label class="fbox"><span>日期</span><input id="shDate" type="date" value="' + t.date + '"></label>' +
       '</div>' +
+      cardPickHtml(curCardId, 'shtx') +
       '<div class="switch-row"><div class="sw-text"><b>特别支出 / 大额</b><small>在月统计里单独列出</small></div>' +
         '<button type="button" class="switch' + (t.big ? ' on' : '') + '" id="shBig"><i></i></button></div>' +
       '<button class="primary" id="shSave">保存修改</button>' +
@@ -1273,11 +1381,17 @@
     $('#shSave', mask).addEventListener('click', function () {
       var amt = parseAmount($('#shAmount', mask).value);
       if (!amt) { toast('金额不能为空'); return; }
+      var oldAmt = Number(t.amount) || 0;
+      var oldCardId = t.cardId || '';
+      var newCardId = (state.cards && state.cards.length) ? (getChoice(mask, 'shtx', 'cardpick') || '') : oldCardId;
+      J.adjustCardForTx(state, oldCardId, oldAmt, newCardId, amt);
       t.amount = amt;
       t.group = getChoice(mask, 'shtx', 'group') || curGroup;
       t.date = $('#shDate', mask).value || t.date;
       t.note = ($('#shNote', mask).value || '').trim() || J.groupOf(t.group).name;
       t.big = big.classList.contains('on');
+      if (newCardId) t.cardId = newCardId;
+      else delete t.cardId;
       ui.listYM = J.ymOf(t.date);
       save();
       closeMask();
@@ -1285,11 +1399,179 @@
       render();
     });
     $('#shDel', mask).addEventListener('click', function () {
-      if (!confirm('删掉这笔 ¥' + J.money(t.amount) + '？')) return;
+      if (!confirm('删掉这笔 ¥' + J.money(t.amount) + '？' + (t.cardId ? '\n扣过的储值卡余额会自动退回。' : ''))) return;
+      if (t.cardId) J.adjustCardForTx(state, t.cardId, Number(t.amount) || 0, null, 0);
       state.tx = state.tx.filter(function (x) { return x.id !== id; });
       save();
       closeMask();
       toast('已删除');
+      render();
+    });
+  }
+
+  /* ================= 储值卡弹层（新增 / 充值 / 校准 / 编辑） ================= */
+
+  function openNewCardSheet() {
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>添加储值卡</h3>' +
+      '<p class="sub">初始余额与后续充值都不计入生活费，刷卡或校准时再计入。</p>' +
+      '<div class="field"><div class="flabel">卡片名称</div><div class="fbox"><input id="ncName" maxlength="20" placeholder="例如：校园卡、饭卡、交通卡"></div></div>' +
+      '<div class="amount-box"><span class="cny">¥</span>' +
+        '<input id="ncBal" class="amount-input" type="text" inputmode="decimal" placeholder="当前余额 0.00" autocomplete="off" maxlength="10"></div>' +
+      '<div class="field"><div class="flabel">默认大类（校准补差额时归入）</div><div class="groups-pick">' + groupsHtml('food', 'nc') + '</div></div>' +
+      '<button class="primary" id="ncSave">保存卡片</button>'
+    );
+    wireChoices(mask);
+    $('#ncSave', mask).addEventListener('click', function () {
+      var name = ($('#ncName', mask).value || '').trim();
+      if (!name) { toast('先填卡片名称'); $('#ncName', mask).focus(); return; }
+      var rawBal = String($('#ncBal', mask).value || '').replace(/[^\d.]/g, '');
+      var bal = rawBal ? J.round2(Number(rawBal) || 0) : 0;
+      var dg = getChoice(mask, 'nc', 'group') || 'food';
+      if (!Array.isArray(state.cards)) state.cards = [];
+      state.cards.push({
+        id: J.uid(),
+        name: name,
+        balance: bal,
+        defaultGroup: dg,
+        recharges: bal > 0 ? [{ id: J.uid(), date: J.todayStr(), amount: bal, note: '初始余额', at: Date.now() }] : [],
+        createdAt: Date.now()
+      });
+      save();
+      closeMask();
+      toast('已添加 ' + name);
+      render();
+    });
+  }
+
+  function openRechargeSheet(id) {
+    var c = J.cardOf(state, id);
+    if (!c) return;
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>' + esc(c.name) + ' · 充值</h3>' +
+      '<p class="sub">当前余额 ¥' + J.money(c.balance) + ' · 充值不计入本月生活费</p>' +
+      '<div class="amount-box"><span class="cny">¥</span>' +
+        '<input id="rcAmt" class="amount-input" type="text" inputmode="decimal" placeholder="0.00" autocomplete="off" maxlength="10"></div>' +
+      '<div class="field-row">' +
+        '<label class="fbox"><span>日期</span><input id="rcDate" type="date" value="' + J.todayStr() + '"></label>' +
+        '<label class="fbox"><span>备注</span><input id="rcNote" maxlength="30" placeholder="充值（选填）"></label>' +
+      '</div>' +
+      '<button class="primary" id="rcSave">确认充值</button>'
+    );
+    var inp = $('#rcAmt', mask);
+    setTimeout(function () { if (inp) inp.focus(); }, 60);
+    $('#rcSave', mask).addEventListener('click', function () {
+      var amt = parseAmount(inp.value);
+      if (!amt) { toast('先填充值金额'); inp.focus(); return; }
+      var dt = $('#rcDate', mask).value || J.todayStr();
+      var note = ($('#rcNote', mask).value || '').trim() || '充值';
+      J.rechargeCard(state, id, amt, dt, note);
+      save();
+      closeMask();
+      toast(c.name + ' 已充值 ¥' + J.money(amt) + '（余额 ¥' + J.money(c.balance) + '）');
+      render();
+    });
+  }
+
+  function openReconcileSheet(id) {
+    var c = J.cardOf(state, id);
+    if (!c) return;
+    var gName = J.groupOf(c.defaultGroup).name;
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>' + esc(c.name) + ' · 校准余额</h3>' +
+      '<p class="sub">当前系统余额 ¥' + J.money(c.balance) + '，输入卡里实际剩余金额即可自动对平</p>' +
+      '<div class="amount-box"><span class="cny">¥</span>' +
+        '<input id="recBal" class="amount-input" type="text" inputmode="decimal" placeholder="' + c.balance.toFixed(2) + '" autocomplete="off" maxlength="10"></div>' +
+      '<div class="reconcile-preview" id="recPrev">输入实际余额后，将自动计算差额</div>' +
+      '<button class="primary" id="recSave">确认校准</button>'
+    );
+    var inp = $('#recBal', mask);
+    var prev = $('#recPrev', mask);
+    function updatePrev() {
+      var s = String(inp.value || '').replace(/[^\d.]/g, '');
+      if (!s) {
+        prev.className = 'reconcile-preview';
+        prev.textContent = '输入实际余额后，将自动计算差额';
+        return;
+      }
+      var actual = J.round2(Number(s));
+      if (!isFinite(actual) || actual < 0) return;
+      var diff = J.round2(c.balance - actual);
+      if (diff > 0) {
+        prev.className = 'reconcile-preview warn';
+        prev.textContent = '少了 ¥' + J.money(diff) + '：将自动补记一笔生活费（归入「' + gName + '」），扣减本月预算';
+      } else if (diff < 0) {
+        prev.className = 'reconcile-preview';
+        prev.textContent = '多了 ¥' + J.money(Math.abs(diff)) + '：将直接调增卡内余额（不计入生活费）';
+      } else {
+        prev.className = 'reconcile-preview';
+        prev.textContent = '与当前余额一致，无需调整';
+      }
+    }
+    inp.addEventListener('input', updatePrev);
+    setTimeout(function () { if (inp) inp.focus(); }, 60);
+    $('#recSave', mask).addEventListener('click', function () {
+      var s = String(inp.value || '').replace(/[^\d.]/g, '');
+      if (!s) { toast('先填卡里实际余额'); inp.focus(); return; }
+      var actual = J.round2(Number(s));
+      if (!isFinite(actual) || actual < 0) { toast('请输入有效余额'); return; }
+      var res = J.reconcileCard(state, id, actual);
+      save();
+      closeMask();
+      if (res && res.kind === 'spend') toast('已补记 ¥' + J.money(res.diff) + ' 到' + gName + '，余额已对平');
+      else if (res && res.kind === 'topup') toast('余额已调增 ¥' + J.money(res.diff));
+      else toast('余额已一致');
+      render();
+    });
+  }
+
+  function openCardSheet(id) {
+    var c = J.cardOf(state, id);
+    if (!c) return;
+    var recs = (c.recharges || []).slice().reverse().slice(0, 5);
+    var recHtml = recs.length
+      ? '<div class="section-block" style="margin-top:16px"><h3>最近充值记录 <span>不计入生活费</span></h3>' +
+          recs.map(function (r) {
+            return '<div class="minirow"><span class="n">' + esc(r.note || '充值') + '</span><span class="d">' + r.date + '</span><span class="v">+¥' + J.money(r.amount) + '</span></div>';
+          }).join('') +
+        '</div>'
+      : '';
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>' + esc(c.name) + '</h3>' +
+      '<p class="sub">当前余额 ¥' + J.money(c.balance) + ' · 默认大类：' + J.groupOf(c.defaultGroup).name + '</p>' +
+      '<div class="btn-row" style="margin:0 0 14px">' +
+        '<button type="button" class="primary sm" id="csRecharge">充值</button>' +
+        '<button type="button" class="primary sm ghost" id="csReconcile">校准余额</button>' +
+      '</div>' +
+      '<div class="field"><div class="flabel">卡片名称</div><div class="fbox"><input id="csName" maxlength="20" value="' + esc(c.name) + '"></div></div>' +
+      '<div class="field"><div class="flabel">默认大类</div><div class="groups-pick">' + groupsHtml(c.defaultGroup, 'cs') + '</div></div>' +
+      recHtml +
+      '<button class="primary" id="csSave">保存卡片设置</button>' +
+      '<button class="primary warn sm" id="csDel">删除这张卡</button>'
+    );
+    wireChoices(mask);
+    $('#csRecharge', mask).addEventListener('click', function () { openRechargeSheet(id); });
+    $('#csReconcile', mask).addEventListener('click', function () { openReconcileSheet(id); });
+    $('#csSave', mask).addEventListener('click', function () {
+      var name = ($('#csName', mask).value || '').trim();
+      if (!name) { toast('名称不能为空'); return; }
+      c.name = name;
+      c.defaultGroup = getChoice(mask, 'cs', 'group') || c.defaultGroup;
+      save();
+      closeMask();
+      toast('卡片已更新');
+      render();
+    });
+    $('#csDel', mask).addEventListener('click', function () {
+      if (!confirm('删除储值卡「' + c.name + '」？\n已记过的历史消费账单会保留。')) return;
+      state.cards = (state.cards || []).filter(function (x) { return x.id !== id; });
+      save();
+      closeMask();
+      toast('卡片已删除');
       render();
     });
   }
@@ -1467,6 +1749,14 @@
     },
     'open-tx': function (el) { openTxSheet(el.getAttribute('data-id')); },
     'open-sub': function (el) { openSubSheet(el.getAttribute('data-id')); },
+    'sub-tab': function (el) {
+      ui.subTab = el.getAttribute('data-subtab') === 'cards' ? 'cards' : 'subs';
+      render();
+    },
+    'new-card': openNewCardSheet,
+    'open-card': function (el) { openCardSheet(el.getAttribute('data-id')); },
+    'card-recharge': function (el) { openRechargeSheet(el.getAttribute('data-id')); },
+    'card-reconcile': function (el) { openReconcileSheet(el.getAttribute('data-id')); },
     'new-sub': function () { ui.mode = 'sub'; go('#/add'); },
     'go-add': function () { go('#/add'); },
     'copy-summary': function () {},
@@ -1545,7 +1835,10 @@
       { id: 'demo-s3', name: 'AI 会员', amount: 420, cycle: 'quarterly', start: J.ymAdd(cur, -5) + '-20', endDate: null, pay: 'alipay', note: '季付', createdAt: Date.now() },
       { id: 'demo-s4', name: '某视频会员', amount: 25, cycle: 'monthly', start: J.ymAdd(cur, -9) + '-01', endDate: J.ymAdd(cur, -2) + '-10', pay: 'wechat', note: '', createdAt: Date.now() }
     ];
-    return J.migrate({ version: 1, tx: list, subs: subs, summaries: {}, settings: { bigThreshold: 500 } });
+    var cards = [
+      { id: 'demo-c1', name: '校园卡', balance: 185, defaultGroup: 'food', recharges: [{ id: 'demo-r1', date: d(cur, 1), amount: 200, note: '充值', at: Date.now() }], createdAt: Date.now() }
+    ];
+    return J.migrate({ version: 1, tx: list, subs: subs, cards: cards, summaries: {}, settings: { bigThreshold: 500 } });
   }
 
   /* ================= 启动 ================= */

@@ -171,6 +171,40 @@ async function main() {
   const heroNum = await evaluate("document.querySelector('.hero-num').textContent");
   check('订阅页月均 ¥14.00', /14\.00/.test(heroNum), heroNum);
 
+  console.log('\n— 储值卡：新增 / 充值不计生活费 / 刷卡扣余额 / 校准对账 —');
+  await evaluate("(function(){document.querySelector('[data-subtab=\"cards\"]').click();return 1})()");
+  await sleep(250);
+  await evaluate("(function(){document.querySelector('[data-act=\"new-card\"]').click();return 1})()");
+  await sleep(200);
+  await evaluate("(function(){document.querySelector('#ncName').value='校园卡';document.querySelector('#ncBal').value='200';document.querySelector('#ncSave').click();return 1})()");
+  await sleep(250);
+  const cardsAfterAdd = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).cards");
+  check('储值卡新增成功且余额 200', cardsAfterAdd && cardsAfterAdd.length === 1 && cardsAfterAdd[0].balance === 200, JSON.stringify(cardsAfterAdd));
+
+  // 首页快速记账：充值不计生活费 + 刷卡扣余额
+  await evaluate("(function(){location.hash='#/home';return 1})()");
+  await sleep(250);
+  check('首页显示储值卡快捷余额条', await evaluate("document.querySelector('.card-strip').textContent.includes('校园卡')"));
+  const txBeforeCard = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).tx.length");
+  await evaluate("(function(){var q=document.querySelector('#quickInput');q.value='校园卡 充值 100';q.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#quickGo').click();return 1})()");
+  await sleep(250);
+  const afterRec = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,bal:s.cards[0].balance}})()");
+  check('快捷充值加余额且不增加生活费', afterRec.tx === txBeforeCard && afterRec.bal === 300, JSON.stringify(afterRec));
+
+  await evaluate("(function(){var q=document.querySelector('#quickInput');q.value='校园卡 食堂 15';q.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#quickGo').click();return 1})()");
+  await sleep(250);
+  const afterSpend = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,bal:s.cards[0].balance}})()");
+  check('快捷刷卡记生活费且扣卡余额', afterSpend.tx === txBeforeCard + 1 && afterSpend.bal === 285, JSON.stringify(afterSpend));
+
+  await evaluate("(function(){location.hash='#/subs';return 1})()");
+  await sleep(250);
+  await evaluate("(function(){document.querySelector('[data-act=\"card-reconcile\"]').click();return 1})()");
+  await sleep(200);
+  await evaluate("(function(){var i=document.querySelector('#recBal');i.value='250';i.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#recSave').click();return 1})()");
+  await sleep(250);
+  const afterReconcile = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,bal:s.cards[0].balance,lastAmt:s.tx[s.tx.length-1].amount}})()");
+  check('校准余额自动补记差额 35 到生活费', afterReconcile.bal === 250 && afterReconcile.lastAmt === 35 && afterReconcile.tx === txBeforeCard + 2, JSON.stringify(afterReconcile));
+
   console.log('\n— 月度总结 —');
   await evaluate("(function(){location.hash='#/summary';return 1})()");
   await sleep(300);
@@ -193,7 +227,7 @@ async function main() {
   await cdp.send('Page.reload');
   await sleep(600);
   const afterReload = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,subs:s.subs.length,sums:Object.keys(s.summaries).length}})()");
-  check('刷新后流水还在', afterReload.tx === 4, JSON.stringify(afterReload));
+  check('刷新后流水还在', afterReload.tx === 6, JSON.stringify(afterReload));
   check('刷新后订阅还在', afterReload.subs === 1);
 
   console.log('\n— 设置：预算与 KFC 调整 —');
@@ -275,6 +309,9 @@ async function main() {
   await nav(APP + '?demo=1#/subs');
   await sleep(250);
   await shot('subs-dark');
+  await evaluate("(function(){document.querySelector('[data-subtab=\"cards\"]').click();return 1})()");
+  await sleep(250);
+  await shot('cards-dark');
   await nav(APP + '?demo=1#/summary');
   await sleep(250);
   await shot('summary-dark', true);

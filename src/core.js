@@ -503,10 +503,115 @@
     return g;
   }
 
-  /* 解析自然语言快速记账：支持单笔/多笔自动拆单与自动归类（饮食 / 生活 / 游戏） */
+  /* ---------------- 储值卡（校园卡等：充值不计生活费，刷卡/校准计生活费） ---------------- */
+
+  function cardOf(state, cardId) {
+    if (!state || !cardId) return null;
+    var list = state.cards || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === cardId) return list[i];
+    return null;
+  }
+
+  function cardsTotalBalance(state) {
+    var sum = 0;
+    (state && state.cards || []).forEach(function (c) { sum += Number(c.balance) || 0; });
+    return round2(sum);
+  }
+
+  function adjustCardForTx(state, oldCardId, oldAmt, newCardId, newAmt) {
+    var oc = cardOf(state, oldCardId);
+    if (oc && oldAmt > 0) oc.balance = round2((Number(oc.balance) || 0) + round2(oldAmt));
+    var nc = cardOf(state, newCardId);
+    if (nc && newAmt > 0) nc.balance = round2((Number(nc.balance) || 0) - round2(newAmt));
+  }
+
+  function rechargeCard(state, cardId, amount, date, note) {
+    var c = cardOf(state, cardId);
+    var a = round2(Number(amount));
+    if (!c || !a || a <= 0) return null;
+    if (!Array.isArray(c.recharges)) c.recharges = [];
+    var rec = {
+      id: uid(),
+      date: date || todayStr(),
+      amount: a,
+      note: String(note || '').trim() || '充值',
+      at: Date.now()
+    };
+    c.recharges.push(rec);
+    c.balance = round2((Number(c.balance) || 0) + a);
+    return { card: c, record: rec, amount: a };
+  }
+
+  function reconcileCard(state, cardId, actualBalance, opts) {
+    var c = cardOf(state, cardId);
+    if (!c) return null;
+    var actual = round2(Number(actualBalance));
+    if (!isFinite(actual) || actual < 0) return null;
+    var o = opts || {};
+    var date = o.date || todayStr();
+    var th = typeof o.bigThreshold === 'number'
+      ? o.bigThreshold
+      : (state.settings && typeof state.settings.bigThreshold === 'number' ? state.settings.bigThreshold : 500);
+    var cur = round2(Number(c.balance) || 0);
+    var diff = round2(cur - actual);
+    if (diff === 0) return { kind: 'same', diff: 0, card: c };
+    if (diff > 0) {
+      var g = (c.defaultGroup === 'food' || c.defaultGroup === 'life' || c.defaultGroup === 'game') ? c.defaultGroup : 'life';
+      var tx = {
+        id: uid(),
+        date: date,
+        amount: diff,
+        group: g,
+        cardId: c.id,
+        note: o.note ? String(o.note).trim() : (c.name + ' 差额补记'),
+        big: diff >= th,
+        at: Date.now()
+      };
+      if (!Array.isArray(state.tx)) state.tx = [];
+      state.tx.push(tx);
+      c.balance = actual;
+      return { kind: 'spend', diff: diff, tx: tx, card: c };
+    }
+    var inc = round2(actual - cur);
+    if (!Array.isArray(c.recharges)) c.recharges = [];
+    var rec = { id: uid(), date: date, amount: inc, note: '余额校准调增', at: Date.now() };
+    c.recharges.push(rec);
+    c.balance = actual;
+    return { kind: 'topup', diff: inc, record: rec, card: c };
+  }
+
+  function escapeRe(s) {
+    return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function matchCardInText(text, cards) {
+    if (!cards || !cards.length) return null;
+    var s = String(text || '');
+    var sorted = cards.slice().sort(function (a, b) {
+      return String(b.name || '').length - String(a.name || '').length;
+    });
+    for (var i = 0; i < sorted.length; i++) {
+      var name = String(sorted[i].name || '').trim();
+      if (!name) continue;
+      var re = new RegExp(escapeRe(name), 'i');
+      if (re.test(s)) return { card: sorted[i], matched: name, rest: s.replace(re, ' ').trim() };
+    }
+    // 温和别名：「饭卡」自动匹配含「校园卡」的卡片（前提是没有单独叫饭卡的卡）
+    if (/饭卡/.test(s)) {
+      for (var j = 0; j < sorted.length; j++) {
+        if (/校园卡/.test(String(sorted[j].name || ''))) {
+          return { card: sorted[j], matched: '饭卡', rest: s.replace(/饭卡/, ' ').trim() };
+        }
+      }
+    }
+    return null;
+  }
+
+  /* 解析自然语言快速记账：支持单笔/多笔自动拆单、三大类自动归类，以及储值卡充值/刷卡联动 */
   function parseQuickInput(text, opts) {
     var o = opts || {};
     var bigThreshold = typeof o.bigThreshold === 'number' ? o.bigThreshold : 500;
+    var cards = Array.isArray(o.cards) ? o.cards : [];
     var raw = String(text || '').trim();
     if (!raw) return [];
 
@@ -514,6 +619,27 @@
       var a = round2(Number(amt));
       if (!a || a <= 0) return;
       var s = String(rawNote || '').trim();
+
+      // 检查是否命中储值卡（充值 or 刷卡消费）
+      var cm = matchCardInText(s, cards);
+      if (cm) {
+        var rest = cm.rest;
+        var isRecharge = /(?:充值|充钱|存钱|存入|^充$|[\s:：]充$|^充[\s:：]|^充(?=[^\u4e00-\u9fa5]|$))/.test(rest) ||
+          /^充/.test(s) && s.indexOf(cm.matched) > 0;
+        if (isRecharge) {
+          var rnote = rest.replace(/充值|充钱|存钱|存入|充/g, '').replace(/^[:：\s]+|[:：\s]+$/g, '');
+          items.push({
+            kind: 'recharge',
+            cardId: cm.card.id,
+            cardName: cm.card.name,
+            amount: a,
+            note: rnote || '充值'
+          });
+          return;
+        }
+        s = rest.replace(/^[:：\s]+|[:：\s]+$/g, '');
+      }
+
       var explicit = null;
       var note = s;
       var pm = s.match(/^(游戏|饮食|生活)[\s:：]+(.+)$/);
@@ -521,13 +647,20 @@
         explicit = pm[1] === '游戏' ? 'game' : (pm[1] === '饮食' ? 'food' : 'life');
         note = pm[2].trim();
       }
-      var group = explicit || classifyGroup(note, 'life');
-      items.push({
-        note: note || (explicit ? groupOf(group).name : '未备注'),
+      var fallbackGroup = cm && cm.card.defaultGroup ? cm.card.defaultGroup : 'life';
+      var group = explicit || classifyGroup(note, fallbackGroup);
+      var item = {
+        kind: 'tx',
+        note: note || (cm ? cm.card.name : (explicit ? groupOf(group).name : '未备注')),
         amount: a,
         group: group,
         big: a >= bigThreshold
-      });
+      };
+      if (cm) {
+        item.cardId = cm.card.id;
+        item.cardName = cm.card.name;
+      }
+      items.push(item);
     }
 
     var cleaned = raw.replace(/[¥￥元块]/g, ' ');
@@ -555,7 +688,7 @@
           }
           continue;
         }
-        // 中文+数字紧贴（如「午饭23」「奶茶12.5」），或英文+金额且后面不再跟纯数字（如「kfc50」，但不误拆「ps5 300」）
+        // 中文+数字紧贴（如「午饭23」「奶茶12.5」「校园卡充200」），或英文+金额且后面不再跟纯数字（如「kfc50」，但不误拆「ps5 300」）
         var tailCn = tk.match(/^(.+[^\dA-Za-z])(\d+(?:\.\d{1,2})?)$/);
         if (tailCn) {
           buf.push(tailCn[1]);
@@ -644,6 +777,17 @@
     s.version = 1;
     if (!Array.isArray(s.tx)) s.tx = [];
     if (!Array.isArray(s.subs)) s.subs = [];
+    if (!Array.isArray(s.cards)) s.cards = [];
+    s.cards = s.cards.map(function (c) {
+      return {
+        id: c.id || uid(),
+        name: String(c.name || '储值卡').trim(),
+        balance: round2(Number(c.balance) || 0),
+        defaultGroup: (c.defaultGroup === 'food' || c.defaultGroup === 'life' || c.defaultGroup === 'game') ? c.defaultGroup : 'food',
+        recharges: Array.isArray(c.recharges) ? c.recharges : [],
+        createdAt: c.createdAt || Date.now()
+      };
+    });
     if (!s.summaries || typeof s.summaries !== 'object') s.summaries = {};
     if (!s.settings || typeof s.settings !== 'object') s.settings = {};
     if (typeof s.settings.bigThreshold !== 'number') s.settings.bigThreshold = 500;
@@ -653,7 +797,7 @@
   }
 
   function emptyState() {
-    return migrate({ version: 1, tx: [], subs: [], summaries: {}, settings: { bigThreshold: 500, monthlyBudget: 2500, kfcPrice: 35 } });
+    return migrate({ version: 1, tx: [], subs: [], cards: [], summaries: {}, settings: { bigThreshold: 500, monthlyBudget: 2500, kfcPrice: 35 } });
   }
 
   return {
@@ -668,6 +812,8 @@
     subShare: subShare, subCharge: subCharge, nextBill: nextBill, subMonthly: subMonthly,
     txOfMonth: txOfMonth, subItemsOf: subItemsOf, monthStats: monthStats,
     summaryText: summaryText, monthsWithData: monthsWithData, signature: signature,
+    cardOf: cardOf, cardsTotalBalance: cardsTotalBalance, adjustCardForTx: adjustCardForTx,
+    rechargeCard: rechargeCard, reconcileCard: reconcileCard,
     guessCategory: guessCategory, parseQuickInput: parseQuickInput,
     pendingSubs: pendingSubs, budgetStats: budgetStats,
     uid: uid, migrate: migrate, emptyState: emptyState
