@@ -214,6 +214,7 @@ async function main() {
   await sleep(250);
   const wAfterAdd = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).wishes");
   check('心愿单新增 iPhone Air 成功', wAfterAdd && wAfterAdd.length === 1 && wAfterAdd[0].target === 5999 && wAfterAdd[0].saved === 1000, JSON.stringify(wAfterAdd));
+  check('心愿卡片不再显示还差与 KFC 换算', await evaluate("!document.querySelector('.wishcard').textContent.includes('顿 KFC') && !document.querySelector('.wishcard').textContent.includes('还差')"));
 
   const txBeforeWish = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).tx.length");
   await evaluate("(function(){document.querySelector('[data-act=\"wish-save\"]').click();return 1})()");
@@ -223,13 +224,20 @@ async function main() {
   const wAfterSave = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,saved:s.wishes[0].saved}})()");
   check('心愿攒一笔增加进度且不计生活费', wAfterSave.tx === txBeforeWish && wAfterSave.saved === 1500, JSON.stringify(wAfterSave));
 
+  // 当月未用完生活费一键存入心愿单
+  check('心愿单显示当月剩余生活费一键存入条', await evaluate("!!document.querySelector('[data-act=\"wish-deposit-surplus\"]')"));
+  await evaluate("(function(){document.querySelector('[data-act=\"wish-deposit-surplus\"]').click();return 1})()");
+  await sleep(250);
+  const wAfterSurplus = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {saved:s.wishes[0].saved,hasBar:!!document.querySelector('[data-act=\"wish-deposit-surplus\"]')}})()");
+  check('一键存入本月剩余生活费且防重复转入', wAfterSurplus.saved > 1500 && !wAfterSurplus.hasBar, JSON.stringify(wAfterSurplus));
+
   await evaluate("(function(){location.hash='#/home';return 1})()");
   await sleep(250);
   check('首页显示心愿单快捷胶囊', await evaluate("document.querySelector('.card-strip').textContent.includes('iPhone Air')"));
   await evaluate("(function(){var q=document.querySelector('#quickInput');q.value='攒 iPhone Air 500';q.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#quickGo').click();return 1})()");
   await sleep(250);
   const wAfterQuick = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).wishes[0].saved");
-  check('首页快速记账支持心愿攒钱', wAfterQuick === 2000, String(wAfterQuick));
+  check('首页快速记账支持心愿攒钱', wAfterQuick === wAfterSurplus.saved + 500, String(wAfterQuick));
 
   console.log('\n— 月度总结 —');
   await evaluate("(function(){location.hash='#/summary';return 1})()");

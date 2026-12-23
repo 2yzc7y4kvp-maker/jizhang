@@ -239,8 +239,32 @@ eq('快速记账识别添加心愿', qwAdd.length === 1 && qwAdd[0].kind === 'wi
 const qwSave = J.parseQuickInput('攒 iPhone Air 500', { wishes: wState.wishes });
 eq('快速记账识别心愿攒钱', qwSave.length === 1 && qwSave[0].kind === 'wish-save' && qwSave[0].wishId === w1.id && qwSave[0].amount === 500, true);
 
-J.buyWish(wState, w1.id, { date: '2026-12-23', amount: 5999, recordTx: true });
-eq('买下心愿标记实现并可选记账', !!w1.boughtAt && wState.tx.length === 1 && wState.tx[0].amount === 5999 && wState.tx[0].big === true, true);
+J.buyWish(wState, w1.id, { date: '2026-12-23', amount: 5999 });
+eq('买下心愿时只把补差额计入生活费', !!w1.boughtAt && w1.topUpAmount === 4499 && wState.tx.length === 1 && wState.tx[0].amount === 4499 && wState.tx[0].big === true, true);
+
+const wFull = J.addWish(wState, { name: 'AirPods', target: 999, saved: 1000, group: 'life' });
+const buyFull = J.buyWish(wState, wFull.id, { date: '2026-12-23', amount: 999 });
+eq('已攒够买下时补差为 0 且不记生活费', buyFull.topUp === 0 && buyFull.tx === null && wState.tx.length === 1, true);
+
+/* ---------- 剩余生活费存心愿 & 超额不扣 ---------- */
+const rState = J.migrate({
+  tx: [
+    { id: 'r1', date: '2026-10-10', amount: 2800, group: 'life', note: '超额月' },
+    { id: 'r2', date: '2026-11-10', amount: 1800, group: 'food', note: '结余月' },
+    { id: 'r3', date: '2026-12-10', amount: 1900, group: 'food', note: '本月' }
+  ],
+  subs: [],
+  wishes: [{ id: 'rw1', name: 'iPhone Air', target: 5999, saved: 500, group: 'life', records: [] }],
+  settings: { monthlyBudget: 2500, kfcPrice: 35, bigThreshold: 500 }
+});
+eq('超额月可转结余为 0', J.monthSurplus(rState, '2026-10', '2026-12-23'), 0);
+eq('结余月可转结余 700', J.monthSurplus(rState, '2026-11', '2026-12-23'), 700);
+const rolled = J.autoRolloverSurplus(rState, '2026-12-23');
+eq('自动结转只转结余月 700 且超额月不倒扣', rolled.length === 1 && rolled[0].amount === 700 && rState.wishes[0].saved === 1200, true);
+eq('已结转月份不重复结转', J.autoRolloverSurplus(rState, '2026-12-23').length, 0);
+const curDep = J.transferSurplusToWish(rState, '2026-12', 'rw1', { today: '2026-12-23' });
+eq('当月剩余 600 手动存入心愿单', curDep.ok && curDep.amount === 600 && rState.wishes[0].saved === 1800, true);
+eq('当月存入后剩余可转为 0', J.monthSurplus(rState, '2026-12', '2026-12-23'), 0);
 
 console.log('\n' + pass + ' 通过, ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

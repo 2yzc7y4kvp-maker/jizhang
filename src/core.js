@@ -678,32 +678,92 @@
     return { wish: w, record: rec, amount: a };
   }
 
+  /* 计算 ym 月份尚未转入心愿单的剩余生活费（超额返回 0，绝不倒扣） */
+  function monthSurplus(state, ym, today) {
+    var budget = round2(Math.max(0, Number(state.settings && state.settings.monthlyBudget) || 0));
+    if (budget <= 0) return 0;
+    var st = monthStats(state, ym, today);
+    var transferred = round2(Number(state.budgetTransfers && state.budgetTransfers[ym]) || 0);
+    var avail = round2(budget - st.total - transferred);
+    return avail > 0 ? avail : 0;
+  }
+
+  /* 将某月未用完的生活费存入心愿单（超额不扣，且防重复转入） */
+  function transferSurplusToWish(state, ym, wishId, opts) {
+    var o = opts || {};
+    var avail = monthSurplus(state, ym, o.today);
+    if (avail <= 0) return { ok: false, amount: 0, reason: 'none' };
+    var w = wishId ? wishOf(state, wishId) : (state.wishes || []).filter(function (x) { return !x.boughtAt; })[0];
+    if (!w || w.boughtAt) return { ok: false, amount: 0, reason: 'no-wish' };
+    var amt = o.amount != null ? Math.min(avail, round2(Number(o.amount) || 0)) : avail;
+    if (amt <= 0) return { ok: false, amount: 0, reason: 'none' };
+    if (!state.budgetTransfers || typeof state.budgetTransfers !== 'object') state.budgetTransfers = {};
+    state.budgetTransfers[ym] = round2((Number(state.budgetTransfers[ym]) || 0) + amt);
+    var res = saveToWish(state, w.id, amt, o.date || todayStr(), o.note || (ymLabel(ym) + ' 剩余生活费转入'));
+    return { ok: true, amount: amt, wish: w, record: res ? res.record : null };
+  }
+
+  /* 跨月自动把上月未用完的生活费结转进首个进行中的心愿（超额不扣） */
+  function autoRolloverSurplus(state, today) {
+    var t = today || todayStr();
+    var cur = ymOf(t);
+    var activeWish = (state.wishes || []).filter(function (w) { return !w.boughtAt; })[0];
+    if (!activeWish) return [];
+    if (!state.budgetTransfers || typeof state.budgetTransfers !== 'object') state.budgetTransfers = {};
+    var rolled = [];
+    var months = monthsWithData(state, t);
+    months.forEach(function (ym) {
+      if (ym >= cur) return;
+      if (state.budgetTransfers[ym] != null) return; // 该月已结转或已标记超额
+      var avail = monthSurplus(state, ym, t);
+      if (avail > 0) {
+        var r = transferSurplusToWish(state, ym, activeWish.id, {
+          today: t,
+          date: t,
+          note: ymLabel(ym) + ' 结余自动转入'
+        });
+        if (r.ok) rolled.push({ ym: ym, amount: r.amount, wishId: activeWish.id });
+      } else {
+        // 超额或用完：标记为 0，绝不从心愿单扣钱
+        state.budgetTransfers[ym] = 0;
+      }
+    });
+    return rolled;
+  }
+
+  /* 买下心愿：若已攒不足实付价，差额（补钱部分）自动计入生活费；已攒够则不扣生活费 */
   function buyWish(state, wishId, opts) {
     var w = wishOf(state, wishId);
     if (!w) return null;
     var o = opts || {};
     var date = o.date || todayStr();
-    var amt = round2(Number(o.amount) || Number(w.target) || 0);
+    var price = round2(Number(o.amount) || Number(w.target) || 0);
+    var saved = Math.max(0, round2(Number(w.saved) || 0));
+    var topUp = round2(Math.max(0, price - saved));
     w.boughtAt = date;
+    w.boughtPrice = price;
+    w.topUpAmount = topUp;
     var tx = null;
-    if (o.recordTx && amt > 0) {
+    if (topUp > 0) {
       var th = typeof o.bigThreshold === 'number'
         ? o.bigThreshold
         : (state.settings && typeof state.settings.bigThreshold === 'number' ? state.settings.bigThreshold : 500);
       tx = {
         id: uid(),
         date: date,
-        amount: amt,
+        amount: topUp,
         group: (w.group === 'food' || w.group === 'life' || w.group === 'game') ? w.group : 'life',
-        note: w.name,
-        big: amt >= th,
+        note: saved > 0 ? (w.name + '（补差）') : w.name,
+        big: topUp >= th,
         at: Date.now()
       };
       if (!Array.isArray(state.tx)) state.tx = [];
       state.tx.push(tx);
       w.boughtTxId = tx.id;
+    } else {
+      w.boughtTxId = null;
     }
-    return { wish: w, tx: tx };
+    return { wish: w, tx: tx, topUp: topUp };
   }
 
   function matchWishInText(text, wishes) {
@@ -945,10 +1005,13 @@
         note: String(w.note || '').trim(),
         records: Array.isArray(w.records) ? w.records : [],
         boughtAt: w.boughtAt || null,
+        boughtPrice: w.boughtPrice != null ? round2(Number(w.boughtPrice) || 0) : null,
+        topUpAmount: w.topUpAmount != null ? round2(Number(w.topUpAmount) || 0) : 0,
         boughtTxId: w.boughtTxId || null,
         createdAt: w.createdAt || Date.now()
       };
     });
+    if (!s.budgetTransfers || typeof s.budgetTransfers !== 'object') s.budgetTransfers = {};
     if (!s.summaries || typeof s.summaries !== 'object') s.summaries = {};
     if (!s.settings || typeof s.settings !== 'object') s.settings = {};
     if (typeof s.settings.bigThreshold !== 'number') s.settings.bigThreshold = 500;
@@ -958,7 +1021,7 @@
   }
 
   function emptyState() {
-    return migrate({ version: 1, tx: [], subs: [], cards: [], wishes: [], summaries: {}, settings: { bigThreshold: 500, monthlyBudget: 2500, kfcPrice: 35 } });
+    return migrate({ version: 1, tx: [], subs: [], cards: [], wishes: [], budgetTransfers: {}, summaries: {}, settings: { bigThreshold: 500, monthlyBudget: 2500, kfcPrice: 35 } });
   }
 
   return {
@@ -977,6 +1040,7 @@
     rechargeCard: rechargeCard, reconcileCard: reconcileCard,
     wishOf: wishOf, wishesSummary: wishesSummary, addWish: addWish,
     saveToWish: saveToWish, buyWish: buyWish,
+    monthSurplus: monthSurplus, transferSurplusToWish: transferSurplusToWish, autoRolloverSurplus: autoRolloverSurplus,
     guessCategory: guessCategory, parseQuickInput: parseQuickInput,
     pendingSubs: pendingSubs, budgetStats: budgetStats,
     uid: uid, migrate: migrate, emptyState: emptyState
