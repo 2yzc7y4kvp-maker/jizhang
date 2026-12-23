@@ -36,6 +36,7 @@
     game: '<path d="M6.5 9h11a4 4 0 0 1 3.7 5.5l-.8 2a2.2 2.2 0 0 1-3.6.7L15 15.5H9l-1.8 1.7a2.2 2.2 0 0 1-3.6-.7l-.8-2A4 4 0 0 1 6.5 9z"/><path d="M8 11.5v3M6.5 13h3"/><circle cx="15.8" cy="12.2" r=".8" fill="currentColor" stroke="none"/><circle cx="17.2" cy="13.8" r=".8" fill="currentColor" stroke="none"/>',
     home: '<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/>',
     sub: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/>',
+    star: '<path d="M12 3.2l2.5 5.4 5.9.8-4.3 4.1 1 5.9L12 16.6l-5.1 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',
     other: '<circle cx="6.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.5" cy="12" r="1.4" fill="currentColor" stroke="none"/>'
   };
 
@@ -55,7 +56,7 @@
     if (groupKey === 'game') return iconSvg('game');
     if (/地铁|公交|打车|滴滴|高铁|机票|停车|油/.test(n)) return iconSvg('traffic');
     if (/房租|水费|电费|物业|宽带/.test(n)) return iconSvg('home');
-    if (/手机|电脑|耳机|内存|键盘|鼠标|显示器|数码/.test(n)) return iconSvg('digital');
+    if (/手机|电脑|耳机|内存|键盘|鼠标|显示器|数码|iphone|ipad|mac|airpods|watch|平板/i.test(n)) return iconSvg('digital');
     return iconSvg('life');
   }
 
@@ -344,6 +345,16 @@
         (tx.length > visible.length ? '<a class="home-more" href="#/list">查看全部 ' + tx.length + ' 笔账单 →</a>' : '')
       : '<div class="home-empty">本月暂无账单，在上方输入即可记账</div>';
 
+    var activeWishes = (state.wishes || []).filter(function (w) { return !w.boughtAt; });
+    var stripPills = (state.cards || []).map(function (c) {
+      return '<button type="button" class="card-pill g-' + c.defaultGroup + '" data-act="open-card" data-id="' + esc(c.id) + '">' +
+        '<span class="cdot"></span>' + esc(c.name) + ' <b>¥' + J.money(c.balance) + '</b></button>';
+    }).concat(activeWishes.slice(0, 2).map(function (w) {
+      var p = w.target > 0 ? Math.min(100, Math.round((w.saved / w.target) * 100)) : 0;
+      return '<button type="button" class="card-pill wish-pill" data-act="open-wish" data-id="' + esc(w.id) + '">' +
+        iconSvg('star') + '<span>' + esc(w.name) + '</span><small>' + p + '%</small></button>';
+    }));
+
     return '<div class="screen">' +
       '<section class="budget-hero">' +
         '<div class="budget-label">' + (isOver ? '本月超支' : '本月剩余') + '</div>' +
@@ -379,10 +390,7 @@
         '</div>' +
         '<div class="quick-preview empty" id="quickPreview"></div>' +
       '</section>' +
-      (state.cards && state.cards.length ? '<div class="card-strip">' + state.cards.map(function (c) {
-        return '<button type="button" class="card-pill g-' + c.defaultGroup + '" data-act="open-card" data-id="' + esc(c.id) + '">' +
-          '<span class="cdot"></span>' + esc(c.name) + ' <b>¥' + J.money(c.balance) + '</b></button>';
-      }).join('') + '</div>' : '') +
+      (stripPills.length ? '<div class="card-strip">' + stripPills.join('') + '</div>' : '') +
       '<section class="home-bills">' + listHtml + '</section>' +
     '</div>';
   }
@@ -397,7 +405,8 @@
       if (!prev) return;
       var items = J.parseQuickInput(input.value, {
         bigThreshold: state.settings.bigThreshold || 500,
-        cards: state.cards || []
+        cards: state.cards || [],
+        wishes: state.wishes || []
       });
       if (!items.length) {
         prev.innerHTML = '';
@@ -405,6 +414,12 @@
         return;
       }
       function fmtOne(x) {
+        if (x.kind === 'wish-add') {
+          return '<span class="qtag g-recharge">心愿</span>' + esc(x.name) + ' · 目标 ¥' + J.moneyShort(x.amount);
+        }
+        if (x.kind === 'wish-save') {
+          return '<span class="qtag g-recharge">攒心愿</span>' + esc(x.wishName) + ' +¥' + J.moneyShort(x.amount) + '（不计生活费）';
+        }
         if (x.kind === 'recharge') {
           return '<span class="qtag g-recharge">充值</span>' + esc(x.cardName) + ' +¥' + J.moneyShort(x.amount) + '（不计生活费）';
         }
@@ -423,7 +438,8 @@
       if (!raw) { input.focus(); return; }
       var items = J.parseQuickInput(raw, {
         bigThreshold: state.settings.bigThreshold || 500,
-        cards: state.cards || []
+        cards: state.cards || [],
+        wishes: state.wishes || []
       });
       if (!items.length) {
         toast('没识别出金额，试试「晚饭 35 零食 12」');
@@ -433,8 +449,18 @@
       var today = J.todayStr();
       var date = ui.homeYM === J.ymOf(today) ? today : (ui.homeYM + '-01');
       var now = Date.now();
-      var txCount = 0, txTotal = 0, recCount = 0, recTotal = 0;
+      var txCount = 0, txTotal = 0, recCount = 0, recTotal = 0, wishAdds = 0, wishSaves = 0;
       items.forEach(function (it, idx) {
+        if (it.kind === 'wish-add') {
+          J.addWish(state, { name: it.name, target: it.amount, group: it.group, date: date });
+          wishAdds++;
+          return;
+        }
+        if (it.kind === 'wish-save') {
+          J.saveToWish(state, it.wishId, it.amount, date, it.note);
+          wishSaves++;
+          return;
+        }
         if (it.kind === 'recharge') {
           J.rechargeCard(state, it.cardId, it.amount, date, it.note);
           recCount++;
@@ -461,15 +487,23 @@
       ui.listYM = ui.homeYM;
       save();
       input.value = '';
-      if (recCount && !txCount) {
+      if (wishAdds && !txCount && !recCount && !wishSaves) {
+        toast('已加入心愿单：' + items[0].name + ' ¥' + J.moneyShort(items[0].amount));
+      } else if (wishSaves && !txCount && !recCount && !wishAdds) {
+        var w0 = J.wishOf(state, items[0].wishId);
+        toast(items[0].wishName + ' 已攒 ¥' + J.moneyShort(items[0].amount) + (w0 ? '（进度 ' + Math.min(100, Math.round(w0.saved / w0.target * 100)) + '%）' : ''));
+      } else if (recCount && !txCount) {
         var c0 = J.cardOf(state, items[0].cardId);
         toast(items[0].cardName + ' 已充值 ¥' + J.money(recTotal) + (c0 ? '（余额 ¥' + J.money(c0.balance) + '）' : ''));
       } else if (recCount && txCount) {
         toast('充值 ¥' + J.money(recTotal) + '，记账 ' + txCount + ' 笔 ¥' + J.money(txTotal));
       } else if (txCount > 1) {
         toast('已记 ' + txCount + ' 笔 · ¥' + J.money(txTotal));
+      } else if (txCount === 1) {
+        var firstTx = items.filter(function (x) { return x.kind === 'tx'; })[0];
+        toast('已记入' + J.groupOf(firstTx.group).name + ' · ' + firstTx.note + ' ¥' + J.money(txTotal) + (firstTx.cardName ? '（扣' + firstTx.cardName + '）' : ''));
       } else {
-        toast('已记入' + J.groupOf(items[0].group).name + ' · ' + items[0].note + ' ¥' + J.money(txTotal) + (items[0].cardName ? '（扣' + items[0].cardName + '）' : ''));
+        toast('已记录');
       }
       render();
     }
@@ -827,14 +861,77 @@
       '<div class="tip">往储值卡充值属于内部划转，不扣当月预算。首页快速记账支持直接输入「校园卡 充值 200」或「校园卡 食堂 15」，也可以隔几天点「校准余额」自动把差额补记为生活费。</div>';
   }
 
+  function viewWishesInner() {
+    var list = state.wishes || [];
+    var active = list.filter(function (w) { return !w.boughtAt; });
+    var bought = list.filter(function (w) { return !!w.boughtAt; });
+    var ws = J.wishesSummary(state);
+    var kfcPrice = Math.max(1, Number(state.settings && state.settings.kfcPrice) || 35);
+
+    var activeHtml = active.map(function (w) {
+      var remain = J.round2(Math.max(0, w.target - w.saved));
+      var pctNum = w.target > 0 ? Math.min(100, J.round2((w.saved / w.target) * 100)) : 0;
+      var ready = remain <= 0;
+      var kfcNeed = remain > 0 ? Math.ceil(remain / kfcPrice) : 0;
+      return '<div class="wishcard">' +
+        '<button type="button" class="wish-main" data-act="open-wish" data-id="' + esc(w.id) + '">' +
+          '<div class="wish-top">' +
+            '<span class="cat-ico g-' + w.group + '">' + groupIcon(w.group, w.name) + '</span>' +
+            '<div class="wish-name"><span class="wn">' + esc(w.name) + '</span>' + (ready ? '<span class="wish-ready">已攒够</span>' : '') + '</div>' +
+            '<span class="wish-pct">' + pctNum.toFixed(pctNum === 100 || pctNum === 0 ? 0 : 1) + '%</span>' +
+          '</div>' +
+          '<div class="wish-bar"><i style="width:' + pctNum + '%"></i></div>' +
+          '<div class="wish-meta">' +
+            '<span>已攒 <b>¥' + J.moneyShort(w.saved) + '</b> / ¥' + J.moneyShort(w.target) + '</span>' +
+            '<span>' + (ready ? '可以拿下啦' : '还差 ¥' + J.moneyShort(remain) + ' · 约 ' + kfcNeed + ' 顿 KFC') + '</span>' +
+          '</div>' +
+          (w.note ? '<div class="wish-note">' + esc(w.note) + '</div>' : '') +
+        '</button>' +
+        '<div class="svcard-acts">' +
+          '<button type="button" class="svcard-btn accent" data-act="wish-save" data-id="' + esc(w.id) + '">攒一笔</button>' +
+          '<button type="button" class="svcard-btn" data-act="wish-buy" data-id="' + esc(w.id) + '">已买下</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    var boughtHtml = bought.map(function (w) {
+      return '<div class="wishcard done">' +
+        '<button type="button" class="wish-main" data-act="open-wish" data-id="' + esc(w.id) + '">' +
+          '<div class="wish-top">' +
+            '<span class="cat-ico g-' + w.group + '">' + groupIcon(w.group, w.name) + '</span>' +
+            '<div class="wish-name"><span class="wn">' + esc(w.name) + '</span><span class="wish-ready">已实现</span></div>' +
+            '<span class="sub-amt">¥' + J.moneyShort(w.target) + '</span>' +
+          '</div>' +
+          '<div class="wish-meta" style="margin-top:6px"><span>实现于 ' + esc(w.boughtAt) + '</span><span>' + (w.boughtTxId ? '已计入账单' : '未计入生活费') + '</span></div>' +
+        '</button>' +
+      '</div>';
+    }).join('');
+
+    return '' +
+      '<div class="sub-hero">' +
+        '<div class="sub-hero-label">心愿单已攒（独立存钱罐 · 不计入生活费）</div>' +
+        '<div class="hero-num">¥' + J.money(ws.totalSaved) + (ws.totalTarget > 0 ? '<span>/ ¥' + J.moneyShort(ws.totalTarget) + '</span>' : '') + '</div>' +
+        '<div class="hero-sub">' + ws.activeCount + ' 个进行中' + (ws.totalRemain > 0 ? ' · 还差 ¥' + J.moneyShort(ws.totalRemain) : '') + (ws.boughtCount ? ' · 已实现 ' + ws.boughtCount + ' 个' : '') + '</div>' +
+      '</div>' +
+      '<div class="section-title"><span>我的心愿</span><button data-act="new-wish">＋ 许个心愿</button></div>' +
+      (activeHtml || '<div class="empty" style="padding:26px 0"><p>还没有心愿（比如 iPhone Air、Switch、降噪耳机）</p><button class="primary sm" style="max-width:200px;margin:0 auto" data-act="new-wish">＋ 许个心愿</button></div>') +
+      (boughtHtml ? '<div class="section-title"><span>已实现</span></div>' + boughtHtml : '') +
+      '<div class="tip">心愿单攒钱不占用本月生活费预算，首页快速记账支持「心愿 iPhone Air 5999」或「攒 iPhone Air 500」；真正买下时再决定是否记入账单。</div>';
+  }
+
   function viewSubs() {
+    var activeWishCnt = (state.wishes || []).filter(function (w) { return !w.boughtAt; }).length;
     var seg = '<div class="seg mode-seg" style="margin-bottom:8px">' +
-      '<button type="button" data-act="sub-tab" data-subtab="subs" class="' + (ui.subTab !== 'cards' ? 'on' : '') + '">订阅</button>' +
+      '<button type="button" data-act="sub-tab" data-subtab="subs" class="' + (ui.subTab === 'subs' ? 'on' : '') + '">订阅</button>' +
       '<button type="button" data-act="sub-tab" data-subtab="cards" class="' + (ui.subTab === 'cards' ? 'on' : '') + '">储值卡' + (state.cards && state.cards.length ? ' · ' + state.cards.length : '') + '</button>' +
+      '<button type="button" data-act="sub-tab" data-subtab="wishes" class="' + (ui.subTab === 'wishes' ? 'on' : '') + '">心愿单' + (activeWishCnt ? ' · ' + activeWishCnt : '') + '</button>' +
     '</div>';
 
     if (ui.subTab === 'cards') {
       return '<div class="screen">' + seg + viewCardsInner() + '</div>';
+    }
+    if (ui.subTab === 'wishes') {
+      return '<div class="screen">' + seg + viewWishesInner() + '</div>';
     }
 
     var today = J.todayStr();
@@ -1576,6 +1673,206 @@
     });
   }
 
+  /* ================= 心愿单弹层（新增 / 攒一笔 / 已买下 / 详情） ================= */
+
+  function openNewWishSheet() {
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>许个心愿</h3>' +
+      '<p class="sub">给想买的东西设个目标，平时攒钱不占生活费预算。</p>' +
+      '<div class="field"><div class="flabel">想买什么</div><div class="fbox"><input id="nwName" maxlength="30" placeholder="例如：iPhone Air、Switch 2"></div></div>' +
+      '<div class="amount-box"><span class="cny">¥</span>' +
+        '<input id="nwTarget" class="amount-input" type="text" inputmode="decimal" placeholder="目标价格" autocomplete="off" maxlength="10"></div>' +
+      '<div class="field-row">' +
+        '<label class="fbox"><span>已攒金额（选填）</span><input id="nwSaved" type="text" inputmode="decimal" placeholder="0"></label>' +
+        '<label class="fbox"><span>备注（选填）</span><input id="nwNote" maxlength="30" placeholder="型号 / 颜色"></label>' +
+      '</div>' +
+      '<div class="field"><div class="flabel">买下后归入大类</div><div class="groups-pick">' + groupsHtml('life', 'nw') + '</div></div>' +
+      '<button class="primary" id="nwSave">加入心愿单</button>'
+    );
+    wireChoices(mask);
+    var nameInp = $('#nwName', mask);
+    var manualGroup = false;
+    $$('[data-scope="nw"][data-group]', mask).forEach(function (b) {
+      b.addEventListener('click', function () { manualGroup = true; });
+    });
+    nameInp.addEventListener('input', function () {
+      if (manualGroup) return;
+      var s = (nameInp.value || '').trim();
+      if (!s) return;
+      var g = J.classifyGroup(s, 'life');
+      $$('[data-scope="nw"][data-group]', mask).forEach(function (x) {
+        x.classList.toggle('on', x.getAttribute('data-group') === g);
+      });
+    });
+    $('#nwSave', mask).addEventListener('click', function () {
+      var name = (nameInp.value || '').trim();
+      var target = parseAmount($('#nwTarget', mask).value);
+      if (!name) { toast('先写想买什么'); nameInp.focus(); return; }
+      if (!target) { toast('先填目标价格'); $('#nwTarget', mask).focus(); return; }
+      var rawSaved = String($('#nwSaved', mask).value || '').replace(/[^\d.]/g, '');
+      var saved = rawSaved ? J.round2(Number(rawSaved) || 0) : 0;
+      J.addWish(state, {
+        name: name,
+        target: target,
+        saved: saved,
+        group: getChoice(mask, 'nw', 'group') || 'life',
+        note: ($('#nwNote', mask).value || '').trim()
+      });
+      save();
+      closeMask();
+      toast('已加入心愿单：' + name);
+      render();
+    });
+  }
+
+  function openWishSaveSheet(id) {
+    var w = J.wishOf(state, id);
+    if (!w) return;
+    var remain = J.round2(Math.max(0, w.target - w.saved));
+    var bs = J.budgetStats(state, J.ymOf(J.todayStr()));
+    var quickBtns = ['<button type="button" data-qamt="100">+¥100</button>', '<button type="button" data-qamt="500">+¥500</button>'];
+    if (bs.remaining > 0) {
+      quickBtns.push('<button type="button" data-qamt="' + bs.remaining.toFixed(2) + '">转入本月剩余 ¥' + J.moneyShort(bs.remaining) + '</button>');
+    }
+    if (remain > 0) {
+      quickBtns.push('<button type="button" data-qamt="' + remain.toFixed(2) + '">补齐差额 ¥' + J.moneyShort(remain) + '</button>');
+    }
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>' + esc(w.name) + ' · 攒一笔</h3>' +
+      '<p class="sub">已攒 ¥' + J.money(w.saved) + ' / 目标 ¥' + J.money(w.target) + ' · 不计入本月生活费</p>' +
+      '<div class="amount-box"><span class="cny">¥</span>' +
+        '<input id="wsAmt" class="amount-input" type="text" inputmode="decimal" placeholder="0.00" autocomplete="off" maxlength="10"></div>' +
+      '<div class="quick-amts">' + quickBtns.join('') + '</div>' +
+      '<div class="field-row">' +
+        '<label class="fbox"><span>日期</span><input id="wsDate" type="date" value="' + J.todayStr() + '"></label>' +
+        '<label class="fbox"><span>备注</span><input id="wsNote" maxlength="30" placeholder="攒一笔（选填）"></label>' +
+      '</div>' +
+      '<button class="primary" id="wsSave">存入心愿罐</button>'
+    );
+    var inp = $('#wsAmt', mask);
+    $$('[data-qamt]', mask).forEach(function (b) {
+      b.addEventListener('click', function () { inp.value = b.getAttribute('data-qamt'); });
+    });
+    setTimeout(function () { if (inp) inp.focus(); }, 60);
+    $('#wsSave', mask).addEventListener('click', function () {
+      var amt = parseAmount(inp.value);
+      if (!amt) { toast('先填攒多少'); inp.focus(); return; }
+      var dt = $('#wsDate', mask).value || J.todayStr();
+      var note = ($('#wsNote', mask).value || '').trim() || '攒一笔';
+      J.saveToWish(state, id, amt, dt, note);
+      save();
+      closeMask();
+      var pct = Math.min(100, Math.round((w.saved / w.target) * 100));
+      toast(w.name + ' +¥' + J.moneyShort(amt) + '（进度 ' + pct + '%）');
+      render();
+    });
+  }
+
+  function openWishBuySheet(id) {
+    var w = J.wishOf(state, id);
+    if (!w) return;
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>拿下「' + esc(w.name) + '」</h3>' +
+      '<p class="sub">标记为已实现。可按需决定是否同时记入本月生活费账单。</p>' +
+      '<div class="amount-box"><span class="cny">¥</span>' +
+        '<input id="wbAmt" class="amount-input" type="text" inputmode="decimal" value="' + w.target.toFixed(2) + '"></div>' +
+      '<div class="field"><label class="fbox"><span>购买日期</span><input id="wbDate" type="date" value="' + J.todayStr() + '"></label></div>' +
+      '<div class="switch-row">' +
+        '<div class="sw-text"><b>同时记入本月生活费</b><small>关闭则仅标记实现（不扣当月预算）；开启则记一笔「' + J.groupOf(w.group).name + '」支出</small></div>' +
+        '<button type="button" class="switch" id="wbRec" aria-pressed="false"><i></i></button>' +
+      '</div>' +
+      '<button class="primary" id="wbSave">确认已买下</button>'
+    );
+    var sw = $('#wbRec', mask);
+    sw.addEventListener('click', function () {
+      sw.classList.toggle('on');
+      sw.setAttribute('aria-pressed', sw.classList.contains('on') ? 'true' : 'false');
+    });
+    $('#wbSave', mask).addEventListener('click', function () {
+      var amt = parseAmount($('#wbAmt', mask).value) || w.target;
+      var dt = $('#wbDate', mask).value || J.todayStr();
+      var recTx = sw.classList.contains('on');
+      J.buyWish(state, id, { date: dt, amount: amt, recordTx: recTx });
+      save();
+      closeMask();
+      toast('恭喜拿下 ' + w.name + (recTx ? '（已记入账单）' : '！'));
+      render();
+    });
+  }
+
+  function openWishSheet(id) {
+    var w = J.wishOf(state, id);
+    if (!w) return;
+    var recs = (w.records || []).slice().reverse().slice(0, 5);
+    var recHtml = recs.length
+      ? '<div class="section-block" style="margin-top:16px"><h3>最近攒钱记录 <span>不计入生活费</span></h3>' +
+          recs.map(function (r) {
+            return '<div class="minirow"><span class="n">' + esc(r.note || '攒一笔') + '</span><span class="d">' + r.date + '</span><span class="v">+¥' + J.money(r.amount) + '</span></div>';
+          }).join('') +
+        '</div>'
+      : '';
+    var topActs = w.boughtAt
+      ? '<div class="field" style="margin:0 0 12px"><button type="button" class="primary sm ghost" id="wdReopen">重新放回进行中</button></div>'
+      : '<div class="btn-row" style="margin:0 0 14px">' +
+          '<button type="button" class="primary sm" id="wdSaveBtn">攒一笔</button>' +
+          '<button type="button" class="primary sm ghost" id="wdBuyBtn">已买下</button>' +
+        '</div>';
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>' + esc(w.name) + '</h3>' +
+      '<p class="sub">已攒 ¥' + J.money(w.saved) + ' / 目标 ¥' + J.money(w.target) + (w.boughtAt ? ' · 已实现于 ' + w.boughtAt : '') + '</p>' +
+      topActs +
+      '<div class="field"><div class="flabel">心愿名称</div><div class="fbox"><input id="wdName" maxlength="30" value="' + esc(w.name) + '"></div></div>' +
+      '<div class="field-row">' +
+        '<label class="fbox"><span>目标价格</span><input id="wdTarget" type="text" inputmode="decimal" value="' + w.target.toFixed(2) + '"></label>' +
+        '<label class="fbox"><span>备注</span><input id="wdNote" maxlength="30" value="' + esc(w.note || '') + '"></label>' +
+      '</div>' +
+      '<div class="field"><div class="flabel">所属大类</div><div class="groups-pick">' + groupsHtml(w.group, 'wd') + '</div></div>' +
+      recHtml +
+      '<button class="primary" id="wdSave">保存修改</button>' +
+      '<button class="primary warn sm" id="wdDel">删除这个心愿</button>'
+    );
+    wireChoices(mask);
+    var sb = $('#wdSaveBtn', mask);
+    if (sb) sb.addEventListener('click', function () { openWishSaveSheet(id); });
+    var bb = $('#wdBuyBtn', mask);
+    if (bb) bb.addEventListener('click', function () { openWishBuySheet(id); });
+    var rb = $('#wdReopen', mask);
+    if (rb) rb.addEventListener('click', function () {
+      w.boughtAt = null;
+      w.boughtTxId = null;
+      save();
+      closeMask();
+      toast('已放回心愿单');
+      render();
+    });
+    $('#wdSave', mask).addEventListener('click', function () {
+      var name = ($('#wdName', mask).value || '').trim();
+      var target = parseAmount($('#wdTarget', mask).value);
+      if (!name) { toast('名称不能为空'); return; }
+      if (!target) { toast('目标价格不能为空'); return; }
+      w.name = name;
+      w.target = target;
+      w.note = ($('#wdNote', mask).value || '').trim();
+      w.group = getChoice(mask, 'wd', 'group') || w.group;
+      save();
+      closeMask();
+      toast('心愿已更新');
+      render();
+    });
+    $('#wdDel', mask).addEventListener('click', function () {
+      if (!confirm('删除心愿「' + w.name + '」？')) return;
+      state.wishes = (state.wishes || []).filter(function (x) { return x.id !== id; });
+      save();
+      closeMask();
+      toast('已删除心愿');
+      render();
+    });
+  }
+
   function openSubSheet(id) {
     var s = state.subs.filter(function (x) { return x.id === id; })[0];
     if (!s) return;
@@ -1750,13 +2047,18 @@
     'open-tx': function (el) { openTxSheet(el.getAttribute('data-id')); },
     'open-sub': function (el) { openSubSheet(el.getAttribute('data-id')); },
     'sub-tab': function (el) {
-      ui.subTab = el.getAttribute('data-subtab') === 'cards' ? 'cards' : 'subs';
+      var t = el.getAttribute('data-subtab');
+      ui.subTab = (t === 'cards' || t === 'wishes') ? t : 'subs';
       render();
     },
     'new-card': openNewCardSheet,
     'open-card': function (el) { openCardSheet(el.getAttribute('data-id')); },
     'card-recharge': function (el) { openRechargeSheet(el.getAttribute('data-id')); },
     'card-reconcile': function (el) { openReconcileSheet(el.getAttribute('data-id')); },
+    'new-wish': openNewWishSheet,
+    'open-wish': function (el) { openWishSheet(el.getAttribute('data-id')); },
+    'wish-save': function (el) { openWishSaveSheet(el.getAttribute('data-id')); },
+    'wish-buy': function (el) { openWishBuySheet(el.getAttribute('data-id')); },
     'new-sub': function () { ui.mode = 'sub'; go('#/add'); },
     'go-add': function () { go('#/add'); },
     'copy-summary': function () {},
@@ -1838,7 +2140,10 @@
     var cards = [
       { id: 'demo-c1', name: '校园卡', balance: 185, defaultGroup: 'food', recharges: [{ id: 'demo-r1', date: d(cur, 1), amount: 200, note: '充值', at: Date.now() }], createdAt: Date.now() }
     ];
-    return J.migrate({ version: 1, tx: list, subs: subs, cards: cards, summaries: {}, settings: { bigThreshold: 500 } });
+    var wishes = [
+      { id: 'demo-w1', name: 'iPhone Air', target: 5999, saved: 1500, group: 'life', note: '256G 星光色', records: [{ id: 'demo-wr1', date: d(cur, 1), amount: 1500, note: '攒一笔', at: Date.now() }], boughtAt: null, boughtTxId: null, createdAt: Date.now() }
+    ];
+    return J.migrate({ version: 1, tx: list, subs: subs, cards: cards, wishes: wishes, summaries: {}, settings: { bigThreshold: 500 } });
   }
 
   /* ================= 启动 ================= */

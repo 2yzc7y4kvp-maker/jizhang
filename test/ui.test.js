@@ -205,6 +205,32 @@ async function main() {
   const afterReconcile = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,bal:s.cards[0].balance,lastAmt:s.tx[s.tx.length-1].amount}})()");
   check('校准余额自动补记差额 35 到生活费', afterReconcile.bal === 250 && afterReconcile.lastAmt === 35 && afterReconcile.tx === txBeforeCard + 2, JSON.stringify(afterReconcile));
 
+  console.log('\n— 心愿单：许愿 / 攒一笔 / 首页快捷联动 / 已买下 —');
+  await evaluate("(function(){document.querySelector('[data-subtab=\"wishes\"]').click();return 1})()");
+  await sleep(200);
+  await evaluate("(function(){document.querySelector('[data-act=\"new-wish\"]').click();return 1})()");
+  await sleep(200);
+  await evaluate("(function(){document.querySelector('#nwName').value='iPhone Air';document.querySelector('#nwTarget').value='5999';document.querySelector('#nwSaved').value='1000';document.querySelector('#nwSave').click();return 1})()");
+  await sleep(250);
+  const wAfterAdd = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).wishes");
+  check('心愿单新增 iPhone Air 成功', wAfterAdd && wAfterAdd.length === 1 && wAfterAdd[0].target === 5999 && wAfterAdd[0].saved === 1000, JSON.stringify(wAfterAdd));
+
+  const txBeforeWish = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).tx.length");
+  await evaluate("(function(){document.querySelector('[data-act=\"wish-save\"]').click();return 1})()");
+  await sleep(200);
+  await evaluate("(function(){document.querySelector('#wsAmt').value='500';document.querySelector('#wsSave').click();return 1})()");
+  await sleep(250);
+  const wAfterSave = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,saved:s.wishes[0].saved}})()");
+  check('心愿攒一笔增加进度且不计生活费', wAfterSave.tx === txBeforeWish && wAfterSave.saved === 1500, JSON.stringify(wAfterSave));
+
+  await evaluate("(function(){location.hash='#/home';return 1})()");
+  await sleep(250);
+  check('首页显示心愿单快捷胶囊', await evaluate("document.querySelector('.card-strip').textContent.includes('iPhone Air')"));
+  await evaluate("(function(){var q=document.querySelector('#quickInput');q.value='攒 iPhone Air 500';q.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#quickGo').click();return 1})()");
+  await sleep(250);
+  const wAfterQuick = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).wishes[0].saved");
+  check('首页快速记账支持心愿攒钱', wAfterQuick === 2000, String(wAfterQuick));
+
   console.log('\n— 月度总结 —');
   await evaluate("(function(){location.hash='#/summary';return 1})()");
   await sleep(300);
@@ -312,6 +338,9 @@ async function main() {
   await evaluate("(function(){document.querySelector('[data-subtab=\"cards\"]').click();return 1})()");
   await sleep(250);
   await shot('cards-dark');
+  await evaluate("(function(){document.querySelector('[data-subtab=\"wishes\"]').click();return 1})()");
+  await sleep(250);
+  await shot('wishes-dark');
   await nav(APP + '?demo=1#/summary');
   await sleep(250);
   await shot('summary-dark', true);

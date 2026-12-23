@@ -607,11 +607,126 @@
     return null;
   }
 
-  /* 解析自然语言快速记账：支持单笔/多笔自动拆单、三大类自动归类，以及储值卡充值/刷卡联动 */
+  /* ---------------- 心愿单（独立攒钱目标，不计入生活费；买下时可选记账） ---------------- */
+
+  function wishOf(state, wishId) {
+    if (!state || !wishId) return null;
+    var list = state.wishes || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === wishId) return list[i];
+    return null;
+  }
+
+  function wishesSummary(state) {
+    var active = [], bought = [];
+    var totalTarget = 0, totalSaved = 0;
+    (state && state.wishes || []).forEach(function (w) {
+      if (w.boughtAt) {
+        bought.push(w);
+      } else {
+        active.push(w);
+        totalTarget += Number(w.target) || 0;
+        totalSaved += Number(w.saved) || 0;
+      }
+    });
+    return {
+      activeCount: active.length,
+      boughtCount: bought.length,
+      totalTarget: round2(totalTarget),
+      totalSaved: round2(totalSaved),
+      totalRemain: round2(Math.max(0, totalTarget - totalSaved))
+    };
+  }
+
+  function addWish(state, opts) {
+    var o = opts || {};
+    var name = String(o.name || '').trim();
+    var target = round2(Number(o.target));
+    if (!name || !target || target <= 0) return null;
+    var saved = Math.max(0, round2(Number(o.saved) || 0));
+    var g = (o.group === 'food' || o.group === 'life' || o.group === 'game') ? o.group : classifyGroup(name, 'life');
+    var w = {
+      id: uid(),
+      name: name,
+      target: target,
+      saved: saved,
+      group: g,
+      note: String(o.note || '').trim(),
+      records: saved > 0 ? [{ id: uid(), date: o.date || todayStr(), amount: saved, note: '初始已攒', at: Date.now() }] : [],
+      boughtAt: null,
+      boughtTxId: null,
+      createdAt: Date.now()
+    };
+    if (!Array.isArray(state.wishes)) state.wishes = [];
+    state.wishes.unshift(w);
+    return w;
+  }
+
+  function saveToWish(state, wishId, amount, date, note) {
+    var w = wishOf(state, wishId);
+    var a = round2(Number(amount));
+    if (!w || !a || a <= 0) return null;
+    if (!Array.isArray(w.records)) w.records = [];
+    var rec = {
+      id: uid(),
+      date: date || todayStr(),
+      amount: a,
+      note: String(note || '').trim() || '攒一笔',
+      at: Date.now()
+    };
+    w.records.push(rec);
+    w.saved = round2((Number(w.saved) || 0) + a);
+    return { wish: w, record: rec, amount: a };
+  }
+
+  function buyWish(state, wishId, opts) {
+    var w = wishOf(state, wishId);
+    if (!w) return null;
+    var o = opts || {};
+    var date = o.date || todayStr();
+    var amt = round2(Number(o.amount) || Number(w.target) || 0);
+    w.boughtAt = date;
+    var tx = null;
+    if (o.recordTx && amt > 0) {
+      var th = typeof o.bigThreshold === 'number'
+        ? o.bigThreshold
+        : (state.settings && typeof state.settings.bigThreshold === 'number' ? state.settings.bigThreshold : 500);
+      tx = {
+        id: uid(),
+        date: date,
+        amount: amt,
+        group: (w.group === 'food' || w.group === 'life' || w.group === 'game') ? w.group : 'life',
+        note: w.name,
+        big: amt >= th,
+        at: Date.now()
+      };
+      if (!Array.isArray(state.tx)) state.tx = [];
+      state.tx.push(tx);
+      w.boughtTxId = tx.id;
+    }
+    return { wish: w, tx: tx };
+  }
+
+  function matchWishInText(text, wishes) {
+    if (!wishes || !wishes.length) return null;
+    var s = String(text || '');
+    var active = wishes.filter(function (w) { return !w.boughtAt; }).sort(function (a, b) {
+      return String(b.name || '').length - String(a.name || '').length;
+    });
+    for (var i = 0; i < active.length; i++) {
+      var name = String(active[i].name || '').trim();
+      if (!name) continue;
+      var re = new RegExp(escapeRe(name), 'i');
+      if (re.test(s)) return { wish: active[i], matched: name, rest: s.replace(re, ' ').trim() };
+    }
+    return null;
+  }
+
+  /* 解析自然语言快速记账：支持单笔/多笔自动拆单、三大类自动归类、储值卡充值/刷卡、心愿单添加/攒钱 */
   function parseQuickInput(text, opts) {
     var o = opts || {};
     var bigThreshold = typeof o.bigThreshold === 'number' ? o.bigThreshold : 500;
     var cards = Array.isArray(o.cards) ? o.cards : [];
+    var wishes = Array.isArray(o.wishes) ? o.wishes : [];
     var raw = String(text || '').trim();
     if (!raw) return [];
 
@@ -619,6 +734,37 @@
       var a = round2(Number(amt));
       if (!a || a <= 0) return;
       var s = String(rawNote || '').trim();
+
+      // 心愿单：添加新心愿（「心愿 iPhone Air 5999」/「想买 iPhone Air 5999」）
+      var wmAdd = s.match(/^(?:心愿单?|想买)[\s:：]+(.+)$/);
+      if (wmAdd) {
+        var wname = wmAdd[1].trim();
+        if (wname) {
+          items.push({
+            kind: 'wish-add',
+            name: wname,
+            amount: a,
+            group: classifyGroup(wname, 'life')
+          });
+          return;
+        }
+      }
+
+      // 心愿单：给已有心愿攒钱（「攒 iPhone Air 500」/「存 iPhone Air 500」）
+      if (/^(?:攒钱?|存心愿|心愿攒)[\s:：]?/.test(s)) {
+        var stripped = s.replace(/^(?:攒钱?|存心愿|心愿攒)[\s:：]*/, '').trim();
+        var wmSave = matchWishInText(stripped, wishes);
+        if (wmSave) {
+          items.push({
+            kind: 'wish-save',
+            wishId: wmSave.wish.id,
+            wishName: wmSave.wish.name,
+            amount: a,
+            note: wmSave.rest || '攒一笔'
+          });
+          return;
+        }
+      }
 
       // 检查是否命中储值卡（充值 or 刷卡消费）
       var cm = matchCardInText(s, cards);
@@ -788,6 +934,21 @@
         createdAt: c.createdAt || Date.now()
       };
     });
+    if (!Array.isArray(s.wishes)) s.wishes = [];
+    s.wishes = s.wishes.map(function (w) {
+      return {
+        id: w.id || uid(),
+        name: String(w.name || '心愿').trim(),
+        target: Math.max(0.01, round2(Number(w.target) || 0)),
+        saved: Math.max(0, round2(Number(w.saved) || 0)),
+        group: (w.group === 'food' || w.group === 'life' || w.group === 'game') ? w.group : 'life',
+        note: String(w.note || '').trim(),
+        records: Array.isArray(w.records) ? w.records : [],
+        boughtAt: w.boughtAt || null,
+        boughtTxId: w.boughtTxId || null,
+        createdAt: w.createdAt || Date.now()
+      };
+    });
     if (!s.summaries || typeof s.summaries !== 'object') s.summaries = {};
     if (!s.settings || typeof s.settings !== 'object') s.settings = {};
     if (typeof s.settings.bigThreshold !== 'number') s.settings.bigThreshold = 500;
@@ -797,7 +958,7 @@
   }
 
   function emptyState() {
-    return migrate({ version: 1, tx: [], subs: [], cards: [], summaries: {}, settings: { bigThreshold: 500, monthlyBudget: 2500, kfcPrice: 35 } });
+    return migrate({ version: 1, tx: [], subs: [], cards: [], wishes: [], summaries: {}, settings: { bigThreshold: 500, monthlyBudget: 2500, kfcPrice: 35 } });
   }
 
   return {
@@ -814,6 +975,8 @@
     summaryText: summaryText, monthsWithData: monthsWithData, signature: signature,
     cardOf: cardOf, cardsTotalBalance: cardsTotalBalance, adjustCardForTx: adjustCardForTx,
     rechargeCard: rechargeCard, reconcileCard: reconcileCard,
+    wishOf: wishOf, wishesSummary: wishesSummary, addWish: addWish,
+    saveToWish: saveToWish, buyWish: buyWish,
     guessCategory: guessCategory, parseQuickInput: parseQuickInput,
     pendingSubs: pendingSubs, budgetStats: budgetStats,
     uid: uid, migrate: migrate, emptyState: emptyState

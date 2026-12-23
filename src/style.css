@@ -361,6 +361,52 @@ input[type="date"] { min-width: 0; }
   font-size: 12.5px; line-height: 1.5; font-variant-numeric: tabular-nums;
 }
 .reconcile-preview.warn { background: var(--warn-soft); color: var(--warn); }
+
+/* ---------- 心愿单 ---------- */
+.card-pill.wish-pill { border-style: dashed; }
+.card-pill.wish-pill svg { width: 13px; height: 13px; color: var(--accent); flex: none; }
+.card-pill.wish-pill small { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.wishcard {
+  padding: 14px 0; border-bottom: 1px solid var(--line2);
+}
+.wishcard.done { opacity: .62; }
+.wish-main { display: block; width: 100%; text-align: left; }
+.wish-main:active { opacity: .72; }
+.wish-top { display: flex; align-items: center; gap: 9px; }
+.wish-name {
+  flex: 1; min-width: 0; font-size: 15.5px; font-weight: 650; color: var(--ink);
+  display: flex; align-items: center; gap: 6px;
+}
+.wish-name span.wn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wish-pct {
+  font-size: 13px; font-weight: 650; color: var(--accent);
+  font-variant-numeric: tabular-nums; flex: none;
+}
+.wish-bar {
+  height: 8px; border-radius: 99px; background: var(--track);
+  overflow: hidden; margin: 10px 0 7px;
+}
+.wish-bar i {
+  display: block; height: 100%; border-radius: 99px; background: var(--accent);
+  transition: width .25s ease;
+}
+.wish-meta {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.wish-meta b { color: var(--ink2); font-weight: 600; }
+.wish-note { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+.wish-ready {
+  font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 99px;
+  background: var(--accent-soft); color: var(--accent); flex: none;
+}
+.quick-amts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.quick-amts button {
+  padding: 6px 11px; border-radius: 99px; border: 1px solid var(--line);
+  font-size: 12.5px; color: var(--ink2); font-variant-numeric: tabular-nums;
+}
+.quick-amts button:active { border-color: var(--accent); color: var(--accent); }
 .row-amt {
   font-size: 14.5px; font-weight: 600; color: var(--ink);
   font-variant-numeric: tabular-nums; flex: none; margin-left: 8px;

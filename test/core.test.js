@@ -223,5 +223,24 @@ eq('补记生活费计入默认饮食大类', cState.tx.length === 1 && cState.t
 const recTopup = J.reconcileCard(cState, 'c1', 460, { date: '2026-12-23' });
 eq('校准余额多于账面时调增余额不加生活费', recTopup.kind === 'topup' && recTopup.diff === 20 && cState.cards[0].balance === 460 && cState.tx.length === 1, true);
 
+/* ---------- 心愿单 ---------- */
+const wState = J.emptyState();
+const w1 = J.addWish(wState, { name: 'iPhone Air', target: 5999, saved: 1000, group: 'life' });
+eq('添加心愿成功', wState.wishes.length === 1 && w1.saved === 1000 && w1.target === 5999, true);
+J.saveToWish(wState, w1.id, 500, '2026-12-23', '省下来的');
+eq('心愿攒钱增加已攒金额', w1.saved, 1500);
+eq('心愿攒钱不计入生活费流水', wState.tx.length, 0);
+const ws = J.wishesSummary(wState);
+eq('心愿汇总剩余金额', ws.totalRemain, 4499);
+
+const qwAdd = J.parseQuickInput('心愿 iPhone Air 5999', { wishes: wState.wishes });
+eq('快速记账识别添加心愿', qwAdd.length === 1 && qwAdd[0].kind === 'wish-add' && qwAdd[0].name === 'iPhone Air' && qwAdd[0].amount === 5999, true);
+
+const qwSave = J.parseQuickInput('攒 iPhone Air 500', { wishes: wState.wishes });
+eq('快速记账识别心愿攒钱', qwSave.length === 1 && qwSave[0].kind === 'wish-save' && qwSave[0].wishId === w1.id && qwSave[0].amount === 500, true);
+
+J.buyWish(wState, w1.id, { date: '2026-12-23', amount: 5999, recordTx: true });
+eq('买下心愿标记实现并可选记账', !!w1.boughtAt && wState.tx.length === 1 && wState.tx[0].amount === 5999 && wState.tx[0].big === true, true);
+
 console.log('\n' + pass + ' 通过, ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);
