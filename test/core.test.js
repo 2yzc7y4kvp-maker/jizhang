@@ -186,39 +186,42 @@ close('预算已用只算生活费不含订阅', bStats.spent, 2245.39);
 close('预算剩余=预算-生活费', bStats.remaining, 2500 - 2245.39);
 close('每日可用=剩余/剩余天数', bStats.dailyAvailable, (2500 - 2245.39) / 12);
 
-/* ---------- 储值卡（校园卡机制） ---------- */
+/* ---------- 储值卡（校园卡机制：充值计入生活费，刷卡/校准只扣余额不重复计入） ---------- */
+eq('未建卡时校园卡充值自动归为饮食而非游戏', J.classifyGroup('校园卡充值'), 'food');
+eq('未建卡时话费充值自动归为生活而非游戏', J.classifyGroup('话费充值'), 'life');
+
 const cState = J.migrate({
   tx: [],
   subs: [],
-  cards: [{ id: 'c1', name: '校园卡', balance: 200, defaultGroup: 'food', recharges: [] }]
+  cards: [{ id: 'c1', name: '校园卡', balance: 200, defaultGroup: 'food', recharges: [], spends: [] }]
 });
-J.rechargeCard(cState, 'c1', 300, '2026-12-23', '微信转入');
+const rcRes = J.rechargeCard(cState, 'c1', 300, '2026-12-23', '微信转入');
 eq('储值卡充值加余额', cState.cards[0].balance, 500);
-eq('储值卡充值不计入生活费流水', cState.tx.length, 0);
-eq('储值卡充值不占生活费统计', J.monthStats(cState, '2026-12', '2026-12-23').total, 0);
+eq('储值卡充值计入生活费流水', cState.tx.length === 1 && cState.tx[0].amount === 300 && cState.tx[0].group === 'food' && cState.tx[0].rechargeCardId === 'c1', true);
+eq('储值卡充值计入月度生活费统计', J.monthStats(cState, '2026-12', '2026-12-23').total, 300);
+
+J.adjustCardForRechargeTx(cState, 'c1', 300, 350, rcRes.tx.id);
+eq('修改充值流水金额同步调卡余额', cState.cards[0].balance, 550);
+J.adjustCardForRechargeTx(cState, 'c1', 350, 300, rcRes.tx.id);
+eq('回调充值金额余额恢复 500', cState.cards[0].balance, 500);
 
 const qcRec = J.parseQuickInput('校园卡 充值 200', { cards: cState.cards });
-eq('快速记账识别储值卡充值', qcRec.length === 1 && qcRec[0].kind === 'recharge' && qcRec[0].cardId === 'c1' && qcRec[0].amount === 200, true);
+eq('快速记账识别储值卡充值', qcRec.length === 1 && qcRec[0].kind === 'recharge' && qcRec[0].cardId === 'c1' && qcRec[0].amount === 200 && qcRec[0].group === 'food', true);
 
 const qcRec2 = J.parseQuickInput('充校园卡 100', { cards: cState.cards });
 eq('快速记账识别前置充字', qcRec2.length === 1 && qcRec2[0].kind === 'recharge' && qcRec2[0].amount === 100, true);
 
 const qcSpend = J.parseQuickInput('校园卡 食堂 15', { cards: cState.cards });
-eq('快速记账识别刷卡消费', qcSpend.length === 1 && qcSpend[0].kind === 'tx' && qcSpend[0].cardId === 'c1' && qcSpend[0].note === '食堂' && qcSpend[0].group === 'food', true);
+eq('快速记账识别刷卡消费为 card-spend', qcSpend.length === 1 && qcSpend[0].kind === 'card-spend' && qcSpend[0].cardId === 'c1' && qcSpend[0].note === '食堂', true);
 
 const qcAlias = J.parseQuickInput('饭卡 12', { cards: cState.cards });
-eq('饭卡别名匹配校园卡并沿用默认大类', qcAlias.length === 1 && qcAlias[0].cardId === 'c1' && qcAlias[0].group === 'food' && qcAlias[0].amount === 12, true);
+eq('饭卡别名匹配校园卡为 card-spend', qcAlias.length === 1 && qcAlias[0].kind === 'card-spend' && qcAlias[0].cardId === 'c1' && qcAlias[0].amount === 12, true);
 
-J.adjustCardForTx(cState, null, 0, 'c1', 15);
-eq('刷卡后扣余额', cState.cards[0].balance, 485);
-J.adjustCardForTx(cState, 'c1', 15, 'c1', 25);
-eq('改金额同步扣差额', cState.cards[0].balance, 475);
-J.adjustCardForTx(cState, 'c1', 25, null, 0);
-eq('删除刷卡账单退回余额', cState.cards[0].balance, 500);
+J.spendCard(cState, 'c1', 15, '2026-12-23', '食堂');
+eq('刷卡只扣卡余额且不重复记生活费', cState.cards[0].balance === 485 && cState.tx.length === 1 && cState.cards[0].spends.length === 1, true);
 
 const recSpend = J.reconcileCard(cState, 'c1', 440, { date: '2026-12-23' });
-eq('校准余额少于账面时补记生活费', recSpend.kind === 'spend' && recSpend.diff === 60 && cState.cards[0].balance === 440, true);
-eq('补记生活费计入默认饮食大类', cState.tx.length === 1 && cState.tx[0].amount === 60 && cState.tx[0].group === 'food', true);
+eq('校准余额少于账面时只扣卡余额不重复记生活费', recSpend.kind === 'spend' && recSpend.diff === 45 && cState.cards[0].balance === 440 && cState.tx.length === 1, true);
 
 const recTopup = J.reconcileCard(cState, 'c1', 460, { date: '2026-12-23' });
 eq('校准余额多于账面时调增余额不加生活费', recTopup.kind === 'topup' && recTopup.diff === 20 && cState.cards[0].balance === 460 && cState.tx.length === 1, true);

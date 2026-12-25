@@ -481,9 +481,13 @@
   function classifyGroup(text, fallback) {
     var s = String(text || '').trim();
     if (!s) return fallback || 'life';
-    if (/^游戏\b|^游戏[:：\s]/.test(s) || GAME_RE.test(s)) return 'game';
-    if (/^饮食\b|^饮食[:：\s]/.test(s) || FOOD_RE.test(s)) return 'food';
+    if (/^游戏\b|^游戏[:：\s]/.test(s)) return 'game';
+    if (/^饮食\b|^饮食[:：\s]/.test(s)) return 'food';
     if (/^生活\b|^生活[:：\s]/.test(s)) return 'life';
+    if (/校园卡|饭卡/.test(s)) return 'food';
+    if (/交通卡|公交卡|地铁卡|电费|水费|话费|燃气/.test(s)) return 'life';
+    if (GAME_RE.test(s)) return 'game';
+    if (FOOD_RE.test(s)) return 'food';
     return fallback || 'life';
   }
 
@@ -503,7 +507,7 @@
     return g;
   }
 
-  /* ---------------- 储值卡（校园卡等：充值不计生活费，刷卡/校准计生活费） ---------------- */
+  /* ---------------- 储值卡（校园卡等：充值计入生活费，刷卡/校准只扣卡内余额不重复计入） ---------------- */
 
   function cardOf(state, cardId) {
     if (!state || !cardId) return null;
@@ -525,20 +529,77 @@
     if (nc && newAmt > 0) nc.balance = round2((Number(nc.balance) || 0) - round2(newAmt));
   }
 
-  function rechargeCard(state, cardId, amount, date, note) {
+  function adjustCardForRechargeTx(state, cardId, oldAmt, newAmt, txId) {
+    var c = cardOf(state, cardId);
+    if (!c) return;
+    var delta = round2((Number(newAmt) || 0) - (Number(oldAmt) || 0));
+    c.balance = round2((Number(c.balance) || 0) + delta);
+    if (Array.isArray(c.recharges) && txId) {
+      if ((Number(newAmt) || 0) <= 0) {
+        c.recharges = c.recharges.filter(function (r) { return r.txId !== txId; });
+      } else {
+        for (var i = 0; i < c.recharges.length; i++) {
+          if (c.recharges[i].txId === txId) {
+            c.recharges[i].amount = round2(Number(newAmt));
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  function rechargeCard(state, cardId, amount, date, note, opts) {
     var c = cardOf(state, cardId);
     var a = round2(Number(amount));
     if (!c || !a || a <= 0) return null;
+    var o = opts || {};
+    var dt = date || todayStr();
+    var cleanNote = String(note || '').trim();
+    var g = (c.defaultGroup === 'food' || c.defaultGroup === 'life' || c.defaultGroup === 'game') ? c.defaultGroup : 'food';
+    var th = typeof o.bigThreshold === 'number'
+      ? o.bigThreshold
+      : (state.settings && typeof state.settings.bigThreshold === 'number' ? state.settings.bigThreshold : 500);
+    var txNote = (!cleanNote || cleanNote === '充值') ? (c.name + '充值') : (c.name + '充值 · ' + cleanNote);
+    var tx = {
+      id: uid(),
+      date: dt,
+      amount: a,
+      group: g,
+      rechargeCardId: c.id,
+      note: txNote,
+      big: a >= th,
+      at: Date.now()
+    };
+    if (!Array.isArray(state.tx)) state.tx = [];
+    state.tx.push(tx);
     if (!Array.isArray(c.recharges)) c.recharges = [];
     var rec = {
       id: uid(),
-      date: date || todayStr(),
+      date: dt,
       amount: a,
-      note: String(note || '').trim() || '充值',
+      note: cleanNote || '充值',
+      txId: tx.id,
       at: Date.now()
     };
     c.recharges.push(rec);
     c.balance = round2((Number(c.balance) || 0) + a);
+    return { card: c, record: rec, tx: tx, amount: a };
+  }
+
+  function spendCard(state, cardId, amount, date, note) {
+    var c = cardOf(state, cardId);
+    var a = round2(Number(amount));
+    if (!c || !a || a <= 0) return null;
+    if (!Array.isArray(c.spends)) c.spends = [];
+    var rec = {
+      id: uid(),
+      date: date || todayStr(),
+      amount: a,
+      note: String(note || '').trim() || '刷卡消费',
+      at: Date.now()
+    };
+    c.spends.push(rec);
+    c.balance = round2((Number(c.balance) || 0) - a);
     return { card: c, record: rec, amount: a };
   }
 
@@ -549,35 +610,28 @@
     if (!isFinite(actual) || actual < 0) return null;
     var o = opts || {};
     var date = o.date || todayStr();
-    var th = typeof o.bigThreshold === 'number'
-      ? o.bigThreshold
-      : (state.settings && typeof state.settings.bigThreshold === 'number' ? state.settings.bigThreshold : 500);
     var cur = round2(Number(c.balance) || 0);
     var diff = round2(cur - actual);
     if (diff === 0) return { kind: 'same', diff: 0, card: c };
     if (diff > 0) {
-      var g = (c.defaultGroup === 'food' || c.defaultGroup === 'life' || c.defaultGroup === 'game') ? c.defaultGroup : 'life';
-      var tx = {
+      if (!Array.isArray(c.spends)) c.spends = [];
+      var srec = {
         id: uid(),
         date: date,
         amount: diff,
-        group: g,
-        cardId: c.id,
-        note: o.note ? String(o.note).trim() : (c.name + ' 差额补记'),
-        big: diff >= th,
+        note: o.note ? String(o.note).trim() : '余额校准扣减',
         at: Date.now()
       };
-      if (!Array.isArray(state.tx)) state.tx = [];
-      state.tx.push(tx);
+      c.spends.push(srec);
       c.balance = actual;
-      return { kind: 'spend', diff: diff, tx: tx, card: c };
+      return { kind: 'spend', diff: diff, record: srec, tx: null, card: c };
     }
     var inc = round2(actual - cur);
     if (!Array.isArray(c.recharges)) c.recharges = [];
     var rec = { id: uid(), date: date, amount: inc, note: '余额校准调增', at: Date.now() };
     c.recharges.push(rec);
     c.balance = actual;
-    return { kind: 'topup', diff: inc, record: rec, card: c };
+    return { kind: 'topup', diff: inc, record: rec, tx: null, card: c };
   }
 
   function escapeRe(s) {
@@ -826,7 +880,7 @@
         }
       }
 
-      // 检查是否命中储值卡（充值 or 刷卡消费）
+      // 检查是否命中储值卡（充值计入生活费；刷卡只扣卡内余额不重复计入生活费）
       var cm = matchCardInText(s, cards);
       if (cm) {
         var rest = cm.rest;
@@ -834,16 +888,28 @@
           /^充/.test(s) && s.indexOf(cm.matched) > 0;
         if (isRecharge) {
           var rnote = rest.replace(/充值|充钱|存钱|存入|充/g, '').replace(/^[:：\s]+|[:：\s]+$/g, '');
+          var rg = (cm.card.defaultGroup === 'food' || cm.card.defaultGroup === 'life' || cm.card.defaultGroup === 'game') ? cm.card.defaultGroup : 'food';
           items.push({
             kind: 'recharge',
             cardId: cm.card.id,
             cardName: cm.card.name,
+            group: rg,
             amount: a,
+            big: a >= bigThreshold,
             note: rnote || '充值'
           });
           return;
         }
-        s = rest.replace(/^[:：\s]+|[:：\s]+$/g, '');
+        var snote = rest.replace(/^[:：\s]+|[:：\s]+$/g, '');
+        items.push({
+          kind: 'card-spend',
+          cardId: cm.card.id,
+          cardName: cm.card.name,
+          group: cm.card.defaultGroup || 'food',
+          amount: a,
+          note: snote || '刷卡消费'
+        });
+        return;
       }
 
       var explicit = null;
@@ -853,20 +919,14 @@
         explicit = pm[1] === '游戏' ? 'game' : (pm[1] === '饮食' ? 'food' : 'life');
         note = pm[2].trim();
       }
-      var fallbackGroup = cm && cm.card.defaultGroup ? cm.card.defaultGroup : 'life';
-      var group = explicit || classifyGroup(note, fallbackGroup);
-      var item = {
+      var group = explicit || classifyGroup(note, 'life');
+      items.push({
         kind: 'tx',
-        note: note || (cm ? cm.card.name : (explicit ? groupOf(group).name : '未备注')),
+        note: note || (explicit ? groupOf(group).name : '未备注'),
         amount: a,
         group: group,
         big: a >= bigThreshold
-      };
-      if (cm) {
-        item.cardId = cm.card.id;
-        item.cardName = cm.card.name;
-      }
-      items.push(item);
+      });
     }
 
     var cleaned = raw.replace(/[¥￥元块]/g, ' ');
@@ -991,6 +1051,7 @@
         balance: round2(Number(c.balance) || 0),
         defaultGroup: (c.defaultGroup === 'food' || c.defaultGroup === 'life' || c.defaultGroup === 'game') ? c.defaultGroup : 'food',
         recharges: Array.isArray(c.recharges) ? c.recharges : [],
+        spends: Array.isArray(c.spends) ? c.spends : [],
         createdAt: c.createdAt || Date.now()
       };
     });
@@ -1036,8 +1097,9 @@
     subShare: subShare, subCharge: subCharge, nextBill: nextBill, subMonthly: subMonthly,
     txOfMonth: txOfMonth, subItemsOf: subItemsOf, monthStats: monthStats,
     summaryText: summaryText, monthsWithData: monthsWithData, signature: signature,
-    cardOf: cardOf, cardsTotalBalance: cardsTotalBalance, adjustCardForTx: adjustCardForTx,
-    rechargeCard: rechargeCard, reconcileCard: reconcileCard,
+    cardOf: cardOf, cardsTotalBalance: cardsTotalBalance,
+    adjustCardForTx: adjustCardForTx, adjustCardForRechargeTx: adjustCardForRechargeTx,
+    rechargeCard: rechargeCard, spendCard: spendCard, reconcileCard: reconcileCard,
     wishOf: wishOf, wishesSummary: wishesSummary, addWish: addWish,
     saveToWish: saveToWish, buyWish: buyWish,
     monthSurplus: monthSurplus, transferSurplusToWish: transferSurplusToWish, autoRolloverSurplus: autoRolloverSurplus,
