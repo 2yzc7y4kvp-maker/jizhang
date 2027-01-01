@@ -218,13 +218,34 @@ const qcAlias = J.parseQuickInput('饭卡 12', { cards: cState.cards });
 eq('饭卡别名匹配校园卡为 card-spend', qcAlias.length === 1 && qcAlias[0].kind === 'card-spend' && qcAlias[0].cardId === 'c1' && qcAlias[0].amount === 12, true);
 
 J.spendCard(cState, 'c1', 15, '2026-12-23', '食堂');
-eq('刷卡只扣卡余额且不重复记生活费', cState.cards[0].balance === 485 && cState.tx.length === 1 && cState.cards[0].spends.length === 1, true);
+eq('刷卡记入账单、扣卡余额且不重复计生活费', cState.cards[0].balance === 485 && cState.tx.length === 2 && cState.tx[1].cardSpend === true && J.monthStats(cState, '2026-12', '2026-12-23').total === 300, true);
+eq('月度统计单独记录刷卡总额且不计入预算已用', J.monthStats(cState, '2026-12', '2026-12-23').cardSpendTotal === 15 && J.budgetStats(cState, '2026-12', '2026-12-23').spent === 300, true);
 
 const recSpend = J.reconcileCard(cState, 'c1', 440, { date: '2026-12-23' });
-eq('校准余额少于账面时只扣卡余额不重复记生活费', recSpend.kind === 'spend' && recSpend.diff === 45 && cState.cards[0].balance === 440 && cState.tx.length === 1, true);
+eq('校准余额少于账面时只扣卡余额不重复记生活费', recSpend.kind === 'spend' && recSpend.diff === 45 && cState.cards[0].balance === 440 && cState.tx.length === 2, true);
 
 const recTopup = J.reconcileCard(cState, 'c1', 460, { date: '2026-12-23' });
-eq('校准余额多于账面时调增余额不加生活费', recTopup.kind === 'topup' && recTopup.diff === 20 && cState.cards[0].balance === 460 && cState.tx.length === 1, true);
+eq('校准余额多于账面时调增余额不加生活费', recTopup.kind === 'topup' && recTopup.diff === 20 && cState.cards[0].balance === 460 && cState.tx.length === 2, true);
+
+/* ---------- 双端同步合并（syncMerge） ---------- */
+const syncNow = Date.now();
+const mLocal = J.migrate({
+  tx: [
+    { id: 'tA', date: '2026-12-20', amount: 30, group: 'food', note: '手机记账', at: syncNow - 5000 },
+    { id: 'tDel', date: '2026-12-20', amount: 20, group: 'life', note: '待删', at: syncNow - 6000 }
+  ],
+  deletedIds: {},
+  updatedAt: syncNow - 5000
+});
+const mRemote = J.migrate({
+  tx: [
+    { id: 'tB', date: '2026-12-21', amount: 50, group: 'game', note: '电脑MCP记账', at: syncNow - 3000 }
+  ],
+  deletedIds: { tDel: syncNow - 2000 },
+  updatedAt: syncNow - 2000
+});
+const merged = J.syncMerge(mLocal, mRemote);
+eq('syncMerge 保留双端新增并尊重删除墓碑', merged.tx.length === 2 && merged.tx.some(x => x.id === 'tA') && merged.tx.some(x => x.id === 'tB') && !merged.tx.some(x => x.id === 'tDel'), true);
 
 /* ---------- 心愿单 ---------- */
 const wState = J.emptyState();

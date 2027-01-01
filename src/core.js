@@ -225,10 +225,14 @@
     return (tx || []).filter(function (t) { return t.date >= r.first && t.date <= r.last; });
   }
 
-  /* 只算生活费流水总额（不含订阅），给历史对比用，避免递归 */
+  function isLivingTx(t) { return !!(t && !t.cardSpend); }
+
+  /* 只算生活费流水总额（不含订阅、不含储值卡刷卡消费），给历史对比用，避免递归 */
   function rawTotal(state, ym) {
     var total = 0;
-    txOfMonth(state.tx, ym).forEach(function (t) { total += Number(t.amount) || 0; });
+    txOfMonth(state.tx, ym).forEach(function (t) {
+      if (isLivingTx(t)) total += Number(t.amount) || 0;
+    });
     return round2(total);
   }
 
@@ -253,7 +257,15 @@
   function monthStats(state, ym, today) {
     var r = monthRange(ym);
     var t = today || todayStr();
-    var tx = txOfMonth(state.tx, ym);
+    var allTx = txOfMonth(state.tx, ym);
+    var tx = allTx.filter(isLivingTx);
+    var cardSpendTotal = 0, cardSpendCount = 0;
+    allTx.forEach(function (x) {
+      if (x.cardSpend) {
+        cardSpendTotal += Number(x.amount) || 0;
+        cardSpendCount += 1;
+      }
+    });
 
     var txTotal = 0, bigTotal = 0;
     var byGroupMap = {
@@ -300,7 +312,7 @@
     for (var i = 1; i <= 6 && hist.length < 3; i++) {
       var pm = ymAdd(ym, -i);
       var pt = rawTotal(state, pm);
-      var hasData = txOfMonth(state.tx, pm).length > 0;
+      var hasData = txOfMonth(state.tx, pm).some(isLivingTx);
       if (hasData) hist.push({ ym: pm, total: pt });
     }
     var prevAvg = 0;
@@ -350,6 +362,8 @@
       chargedTotal: round2(chargedTotal),
       daily: round2(total / daysCounted),
       txCount: tx.length,
+      cardSpendTotal: round2(cardSpendTotal),
+      cardSpendCount: cardSpendCount,
       prevAvg: prevAvg,
       prevCount: hist.length,
       deltaPct: deltaPct,
@@ -360,7 +374,8 @@
         return { id: x.id, date: x.date, note: displayNote(x), group: groupOfTx(x), amount: round2(x.amount) };
       }),
       anomalies: anomalies,
-      tx: tx.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; })
+      livingTx: tx.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }),
+      tx: allTx.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; })
     };
     stats.text = summaryText(stats);
     return stats;
@@ -452,7 +467,7 @@
     var out = [];
     var ym = first;
     for (var i = 0; i < 120 && ym <= cur; i++) {
-      var hasTx = txOfMonth(state.tx, ym).length > 0;
+      var hasTx = txOfMonth(state.tx, ym).some(isLivingTx);
       if (hasTx) out.push(ym);
       ym = ymAdd(ym, 1);
     }
@@ -463,7 +478,7 @@
   function signature(state, ym) {
     var r = monthRange(ym);
     var tx = (state.tx || []).filter(function (t) { return t.date >= r.first && t.date <= r.last; })
-      .map(function (t) { return [t.id, t.date, round2(t.amount), groupOfTx(t), t.big ? 1 : 0, t.note || '']; })
+      .map(function (t) { return [t.id, t.date, round2(t.amount), groupOfTx(t), t.big ? 1 : 0, t.cardSpend ? 1 : 0, t.note || '']; })
       .sort(function (a, b) { return String(a[0]) < String(b[0]) ? -1 : 1; });
     var subs = (state.subs || []).filter(function (s) {
       return s.start && s.start <= r.last;
@@ -524,9 +539,9 @@
 
   function adjustCardForTx(state, oldCardId, oldAmt, newCardId, newAmt) {
     var oc = cardOf(state, oldCardId);
-    if (oc && oldAmt > 0) oc.balance = round2((Number(oc.balance) || 0) + round2(oldAmt));
+    if (oc && oldAmt > 0) { oc.balance = round2((Number(oc.balance) || 0) + round2(oldAmt)); oc.updatedAt = Date.now(); }
     var nc = cardOf(state, newCardId);
-    if (nc && newAmt > 0) nc.balance = round2((Number(nc.balance) || 0) - round2(newAmt));
+    if (nc && newAmt > 0) { nc.balance = round2((Number(nc.balance) || 0) - round2(newAmt)); nc.updatedAt = Date.now(); }
   }
 
   function adjustCardForRechargeTx(state, cardId, oldAmt, newAmt, txId) {
@@ -534,6 +549,7 @@
     if (!c) return;
     var delta = round2((Number(newAmt) || 0) - (Number(oldAmt) || 0));
     c.balance = round2((Number(c.balance) || 0) + delta);
+    c.updatedAt = Date.now();
     if (Array.isArray(c.recharges) && txId) {
       if ((Number(newAmt) || 0) <= 0) {
         c.recharges = c.recharges.filter(function (r) { return r.txId !== txId; });
@@ -583,24 +599,37 @@
     };
     c.recharges.push(rec);
     c.balance = round2((Number(c.balance) || 0) + a);
+    c.updatedAt = Date.now();
     return { card: c, record: rec, tx: tx, amount: a };
   }
 
-  function spendCard(state, cardId, amount, date, note) {
+  function spendCard(state, cardId, amount, date, note, opts) {
     var c = cardOf(state, cardId);
     var a = round2(Number(amount));
     if (!c || !a || a <= 0) return null;
-    if (!Array.isArray(c.spends)) c.spends = [];
-    var rec = {
+    var o = opts || {};
+    var dt = date || todayStr();
+    var cleanNote = String(note || '').trim();
+    var fallbackGroup = (c.defaultGroup === 'food' || c.defaultGroup === 'life' || c.defaultGroup === 'game') ? c.defaultGroup : 'food';
+    var g = (o.group === 'food' || o.group === 'life' || o.group === 'game')
+      ? o.group
+      : (cleanNote ? classifyGroup(cleanNote, fallbackGroup) : fallbackGroup);
+    var tx = {
       id: uid(),
-      date: date || todayStr(),
+      date: dt,
       amount: a,
-      note: String(note || '').trim() || '刷卡消费',
+      group: g,
+      cardId: c.id,
+      cardSpend: true,
+      note: cleanNote || (c.name + '消费'),
+      big: false,
       at: Date.now()
     };
-    c.spends.push(rec);
+    if (!Array.isArray(state.tx)) state.tx = [];
+    state.tx.push(tx);
     c.balance = round2((Number(c.balance) || 0) - a);
-    return { card: c, record: rec, amount: a };
+    c.updatedAt = Date.now();
+    return { card: c, tx: tx, amount: a };
   }
 
   function reconcileCard(state, cardId, actualBalance, opts) {
@@ -624,6 +653,7 @@
       };
       c.spends.push(srec);
       c.balance = actual;
+      c.updatedAt = Date.now();
       return { kind: 'spend', diff: diff, record: srec, tx: null, card: c };
     }
     var inc = round2(actual - cur);
@@ -631,6 +661,7 @@
     var rec = { id: uid(), date: date, amount: inc, note: '余额校准调增', at: Date.now() };
     c.recharges.push(rec);
     c.balance = actual;
+    c.updatedAt = Date.now();
     return { kind: 'topup', diff: inc, record: rec, tx: null, card: c };
   }
 
@@ -729,6 +760,7 @@
     };
     w.records.push(rec);
     w.saved = round2((Number(w.saved) || 0) + a);
+    w.updatedAt = Date.now();
     return { wish: w, record: rec, amount: a };
   }
 
@@ -797,6 +829,7 @@
     w.boughtAt = date;
     w.boughtPrice = price;
     w.topUpAmount = topUp;
+    w.updatedAt = Date.now();
     var tx = null;
     if (topUp > 0) {
       var th = typeof o.bigThreshold === 'number'
@@ -901,13 +934,14 @@
           return;
         }
         var snote = rest.replace(/^[:：\s]+|[:：\s]+$/g, '');
+        var sgrp = snote ? classifyGroup(snote, cm.card.defaultGroup || 'food') : (cm.card.defaultGroup || 'food');
         items.push({
           kind: 'card-spend',
           cardId: cm.card.id,
           cardName: cm.card.name,
-          group: cm.card.defaultGroup || 'food',
+          group: sgrp,
           amount: a,
-          note: snote || '刷卡消费'
+          note: snote || (cm.card.name + '消费')
         });
         return;
       }
@@ -1052,7 +1086,8 @@
         defaultGroup: (c.defaultGroup === 'food' || c.defaultGroup === 'life' || c.defaultGroup === 'game') ? c.defaultGroup : 'food',
         recharges: Array.isArray(c.recharges) ? c.recharges : [],
         spends: Array.isArray(c.spends) ? c.spends : [],
-        createdAt: c.createdAt || Date.now()
+        createdAt: c.createdAt || Date.now(),
+        updatedAt: c.updatedAt || c.createdAt || 0
       };
     });
     if (!Array.isArray(s.wishes)) s.wishes = [];
@@ -1069,11 +1104,14 @@
         boughtPrice: w.boughtPrice != null ? round2(Number(w.boughtPrice) || 0) : null,
         topUpAmount: w.topUpAmount != null ? round2(Number(w.topUpAmount) || 0) : 0,
         boughtTxId: w.boughtTxId || null,
-        createdAt: w.createdAt || Date.now()
+        createdAt: w.createdAt || Date.now(),
+        updatedAt: w.updatedAt || w.createdAt || 0
       };
     });
     if (!s.budgetTransfers || typeof s.budgetTransfers !== 'object') s.budgetTransfers = {};
     if (!s.summaries || typeof s.summaries !== 'object') s.summaries = {};
+    if (!s.deletedIds || typeof s.deletedIds !== 'object') s.deletedIds = {};
+    if (typeof s.updatedAt !== 'number' || !isFinite(s.updatedAt)) s.updatedAt = 0;
     if (!s.settings || typeof s.settings !== 'object') s.settings = {};
     if (typeof s.settings.bigThreshold !== 'number') s.settings.bigThreshold = 500;
     if (typeof s.settings.monthlyBudget !== 'number' || s.settings.monthlyBudget < 0) s.settings.monthlyBudget = 2500;
@@ -1081,14 +1119,81 @@
     return s;
   }
 
+  function itemStamp(x) {
+    if (!x) return 0;
+    return Number(x.updatedAt || x.at || x.createdAt || 0) || 0;
+  }
+
+  /* 双端同步冲突合并（手机网页 <-> 电脑本地 MCP，按 id 合并并尊重删除墓碑） */
+  function syncMerge(localRaw, remoteRaw) {
+    var L = migrate(JSON.parse(JSON.stringify(localRaw || emptyState())));
+    var R = migrate(JSON.parse(JSON.stringify(remoteRaw || emptyState())));
+    var localNewer = (L.updatedAt || 0) >= (R.updatedAt || 0);
+    var now = Date.now();
+    var cutoff = now - 90 * 86400000;
+    var del = {};
+    [L.deletedIds, R.deletedIds].forEach(function (src) {
+      Object.keys(src || {}).forEach(function (id) {
+        var ts = Number(src[id]) || 0;
+        if (ts > cutoff && (!del[id] || ts > del[id])) del[id] = ts;
+      });
+    });
+
+    function mergeList(la, ra) {
+      var map = {};
+      (la || []).forEach(function (x) { if (x && x.id) map[x.id] = { item: x, side: 'L' }; });
+      (ra || []).forEach(function (x) {
+        if (!x || !x.id) return;
+        if (!map[x.id]) {
+          map[x.id] = { item: x, side: 'R' };
+        } else {
+          var lt = itemStamp(map[x.id].item);
+          var rt = itemStamp(x);
+          if (rt > lt || (rt === lt && !localNewer)) {
+            map[x.id] = { item: x, side: 'R' };
+          }
+        }
+      });
+      var out = [];
+      Object.keys(map).forEach(function (id) {
+        var it = map[id].item;
+        if (del[id] && del[id] >= itemStamp(it)) return;
+        out.push(it);
+      });
+      return out;
+    }
+
+    var mergedTx = mergeList(L.tx, R.tx);
+    var mergedSubs = mergeList(L.subs, R.subs);
+    var mergedCards = mergeList(L.cards, R.cards);
+    var mergedWishes = mergeList(L.wishes, R.wishes);
+
+    var bt = Object.assign({}, localNewer ? R.budgetTransfers : L.budgetTransfers, localNewer ? L.budgetTransfers : R.budgetTransfers);
+    var sums = Object.assign({}, localNewer ? R.summaries : L.summaries, localNewer ? L.summaries : R.summaries);
+    var settings = Object.assign({}, localNewer ? R.settings : L.settings, localNewer ? L.settings : R.settings);
+
+    return migrate({
+      version: 1,
+      tx: mergedTx,
+      subs: mergedSubs,
+      cards: mergedCards,
+      wishes: mergedWishes,
+      budgetTransfers: bt,
+      summaries: sums,
+      deletedIds: del,
+      updatedAt: Math.max(L.updatedAt || 0, R.updatedAt || 0, now),
+      settings: settings
+    });
+  }
+
   function emptyState() {
-    return migrate({ version: 1, tx: [], subs: [], cards: [], wishes: [], budgetTransfers: {}, summaries: {}, settings: { bigThreshold: 500, monthlyBudget: 2500, kfcPrice: 35 } });
+    return migrate({ version: 1, tx: [], subs: [], cards: [], wishes: [], budgetTransfers: {}, summaries: {}, deletedIds: {}, updatedAt: 0, settings: { bigThreshold: 500, monthlyBudget: 2500, kfcPrice: 35 } });
   }
 
   return {
     GROUPS: GROUPS, PAYS: PAYS, CATS: CATS, CYCLES: CYCLES,
     groupOf: groupOf, groupOfTx: groupOfTx, classifyGroup: classifyGroup,
-    payOf: payOf, catOf: catOf, cycleOf: cycleOf, displayNote: displayNote,
+    payOf: payOf, catOf: catOf, cycleOf: cycleOf, displayNote: displayNote, isLivingTx: isLivingTx,
     ymd: ymd, parseYMD: parseYMD, todayStr: todayStr, addDays: addDays,
     addMonthsClamped: addMonthsClamped, diffDays: diffDays,
     ymOf: ymOf, ymAdd: ymAdd, ymLabel: ymLabel, ymShort: ymShort,
@@ -1105,6 +1210,6 @@
     monthSurplus: monthSurplus, transferSurplusToWish: transferSurplusToWish, autoRolloverSurplus: autoRolloverSurplus,
     guessCategory: guessCategory, parseQuickInput: parseQuickInput,
     pendingSubs: pendingSubs, budgetStats: budgetStats,
-    uid: uid, migrate: migrate, emptyState: emptyState
+    uid: uid, migrate: migrate, syncMerge: syncMerge, emptyState: emptyState
   };
 });

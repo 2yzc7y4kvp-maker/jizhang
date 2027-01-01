@@ -192,10 +192,11 @@ async function main() {
   const afterRec = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));var last=s.tx[s.tx.length-1];return {tx:s.tx.length,bal:s.cards[0].balance,amt:last.amount,grp:last.group}})()");
   check('快捷充值加余额且计入生活费饮食类', afterRec.tx === txBeforeCard + 1 && afterRec.bal === 300 && afterRec.amt === 100 && afterRec.grp === 'food', JSON.stringify(afterRec));
 
+  const spentBeforeCardSpend = await evaluate("document.querySelector('.budget-spent').textContent");
   await evaluate("(function(){var q=document.querySelector('#quickInput');q.value='校园卡 食堂 15';q.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#quickGo').click();return 1})()");
   await sleep(250);
-  const afterSpend = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,bal:s.cards[0].balance,spends:s.cards[0].spends.length}})()");
-  check('快捷刷卡只扣余额不重复计生活费', afterSpend.tx === txBeforeCard + 1 && afterSpend.bal === 285 && afterSpend.spends === 1, JSON.stringify(afterSpend));
+  const afterSpend = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));var last=s.tx[s.tx.length-1];return {tx:s.tx.length,bal:s.cards[0].balance,cardSpend:!!last.cardSpend,note:last.note,spentText:document.querySelector('.budget-spent').textContent,hasTag:document.querySelector('.home-bills').textContent.includes('不计生活费')}})()");
+  check('快捷刷卡记入账单、扣卡余额且不扣生活费', afterSpend.tx === txBeforeCard + 2 && afterSpend.bal === 285 && afterSpend.cardSpend && afterSpend.spentText === spentBeforeCardSpend && afterSpend.hasTag, JSON.stringify(afterSpend));
 
   await evaluate("(function(){location.hash='#/subs';return 1})()");
   await sleep(250);
@@ -204,7 +205,7 @@ async function main() {
   await evaluate("(function(){var i=document.querySelector('#recBal');i.value='250';i.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#recSave').click();return 1})()");
   await sleep(250);
   const afterReconcile = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,bal:s.cards[0].balance,spends:s.cards[0].spends.length}})()");
-  check('校准余额只对平卡余额不重复计生活费', afterReconcile.bal === 250 && afterReconcile.tx === txBeforeCard + 1 && afterReconcile.spends === 2, JSON.stringify(afterReconcile));
+  check('校准余额只对平卡余额不重复计生活费', afterReconcile.bal === 250 && afterReconcile.tx === txBeforeCard + 2 && afterReconcile.spends === 1, JSON.stringify(afterReconcile));
 
   console.log('\n— 心愿单：许愿 / 攒一笔 / 首页快捷联动 / 已买下 —');
   await evaluate("(function(){document.querySelector('[data-subtab=\"wishes\"]').click();return 1})()");
@@ -262,7 +263,7 @@ async function main() {
   await cdp.send('Page.reload');
   await sleep(600);
   const afterReload = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,subs:s.subs.length,sums:Object.keys(s.summaries).length}})()");
-  check('刷新后流水还在', afterReload.tx === 5, JSON.stringify(afterReload));
+  check('刷新后流水还在', afterReload.tx === 6, JSON.stringify(afterReload));
   check('刷新后订阅还在', afterReload.subs === 1);
 
   console.log('\n— 设置：预算与 KFC 调整 —');
@@ -273,6 +274,11 @@ async function main() {
   const setVals = await evaluate("JSON.parse(localStorage.getItem('jz.v1')).settings");
   check('设置页预算保存为 3000', setVals.monthlyBudget === 3000, JSON.stringify(setVals));
   check('设置页 KFC 单价保存为 40', setVals.kfcPrice === 40, JSON.stringify(setVals));
+  await evaluate("(function(){document.querySelector('[data-act=\"open-sync\"]').click();return 1})()");
+  await sleep(200);
+  check('设置页打开云同步配置弹层', await evaluate("!!document.querySelector('#syRepo') && !!document.querySelector('#syTok')"));
+  await evaluate("(function(){document.querySelector('#mask').click();return 1})()");
+  await sleep(150);
 
   console.log('\n— 移动端视口溢出检查（360px / 390px） —');
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 740, deviceScaleFactor: 2, mobile: true, screenWidth: 360, screenHeight: 740 });

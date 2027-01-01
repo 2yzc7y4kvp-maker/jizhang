@@ -4,10 +4,14 @@
 
   var J = window.JZ;
   var KEY = 'jz.v1';
-  var VERSION = '1.1';
+  var SYNC_KEY = 'jz.sync.v1';
+  var VERSION = '1.2';
   var state = null;
   var storageOK = true;
   var demoMode = false;
+  var syncCfg = null;
+  var syncTimer = null;
+  var syncing = false;
   var ui = {
     mode: 'tx',          // tx | sub
     subTab: 'subs',      // subs | cards
@@ -156,13 +160,183 @@
     }
   }
 
-  function save() {
+  function save(opts) {
     if (demoMode || !storageOK) return;
+    var o = opts || {};
+    if (!o.keepTimestamp) state.updatedAt = Date.now();
     try {
       localStorage.setItem(KEY, JSON.stringify(state));
     } catch (e) {
       toast('存不下了，先去设置里导出备份');
     }
+    if (!o.skipSync) scheduleSyncPush();
+  }
+
+  /* ================= 云同步（GitHub 私有仓库，Token 仅存本机） ================= */
+
+  function loadSyncCfg() {
+    var def = { enabled: false, repo: '2yzc7y4kvp-maker/jizhang-data', path: 'ledger.json', token: '', sha: '', lastSyncAt: '', lastErr: '' };
+    if (!storageOK) return def;
+    try {
+      var raw = localStorage.getItem(SYNC_KEY);
+      if (!raw) return def;
+      var o = JSON.parse(raw);
+      return Object.assign(def, o || {});
+    } catch (e) { return def; }
+  }
+
+  function saveSyncCfg() {
+    if (!storageOK || !syncCfg) return;
+    try { localStorage.setItem(SYNC_KEY, JSON.stringify(syncCfg)); } catch (e) {}
+  }
+
+  function ghEncodeB64(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function ghDecodeB64(b64) {
+    var bin = atob(String(b64 || '').replace(/\s+/g, ''));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function ghApiUrl(cfg) {
+    var repo = String(cfg.repo || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/^\/+|\/+$/g, '');
+    var path = String(cfg.path || 'ledger.json').trim().replace(/^\/+/, '');
+    return 'https://api.github.com/repos/' + repo + '/contents/' + path;
+  }
+
+  function ghHeaders(cfg) {
+    return {
+      'Authorization': 'Bearer ' + String(cfg.token || '').trim(),
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Content-Type': 'application/json'
+    };
+  }
+
+  function ghFetchRemote(cfg) {
+    return fetch(ghApiUrl(cfg) + '?_t=' + Date.now(), {
+      method: 'GET',
+      headers: ghHeaders(cfg),
+      cache: 'no-store'
+    }).then(function (res) {
+      if (res.status === 404) return { exists: false, sha: '', data: null };
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (err) {
+          throw new Error((err && err.message) ? err.message : ('HTTP ' + res.status));
+        });
+      }
+      return res.json().then(function (j) {
+        var text = ghDecodeB64(j.content || '');
+        return { exists: true, sha: j.sha || '', data: J.migrate(JSON.parse(text)) };
+      });
+    });
+  }
+
+  function ghPutRemote(cfg, dataObj, sha, message) {
+    var body = {
+      message: message || ('sync ledger ' + new Date().toISOString().slice(0, 19)),
+      content: ghEncodeB64(JSON.stringify(dataObj, null, 2))
+    };
+    if (sha) body.sha = sha;
+    return fetch(ghApiUrl(cfg), {
+      method: 'PUT',
+      headers: ghHeaders(cfg),
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      if (res.status === 409) return { conflict: true };
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (err) {
+          throw new Error((err && err.message) ? err.message : ('HTTP ' + res.status));
+        });
+      }
+      return res.json().then(function (j) {
+        return { conflict: false, sha: (j && j.content && j.content.sha) ? j.content.sha : '' };
+      });
+    });
+  }
+
+  function syncNow(opts) {
+    var o = opts || {};
+    if (demoMode || !syncCfg || !syncCfg.enabled || !syncCfg.token || !syncCfg.repo) return Promise.resolve(false);
+    if (syncing) return Promise.resolve(false);
+    syncing = true;
+    return ghFetchRemote(syncCfg).then(function (remote) {
+      var localEmpty = !state.tx.length && !state.subs.length && !state.cards.length && !state.wishes.length && !(state.updatedAt > 0);
+      if (!remote.exists) {
+        return ghPutRemote(syncCfg, state, '', 'init ledger from web').then(function (put) {
+          if (put && put.sha) syncCfg.sha = put.sha;
+          syncCfg.lastSyncAt = new Date().toISOString();
+          syncCfg.lastErr = '';
+          saveSyncCfg();
+          if (!o.silent) toast('云同步完成（已初始化云端账本）');
+          render();
+          return true;
+        });
+      }
+      var merged = localEmpty ? remote.data : J.syncMerge(state, remote.data);
+      var changedLocal = JSON.stringify(merged) !== JSON.stringify(state);
+      var needPush = JSON.stringify(merged) !== JSON.stringify(remote.data);
+      if (changedLocal) {
+        state = merged;
+        save({ skipSync: true, keepTimestamp: true });
+      }
+      syncCfg.sha = remote.sha;
+      if (!needPush) {
+        syncCfg.lastSyncAt = new Date().toISOString();
+        syncCfg.lastErr = '';
+        saveSyncCfg();
+        if (!o.silent) toast('云端已是最新');
+        if (changedLocal) render();
+        return true;
+      }
+      return ghPutRemote(syncCfg, state, remote.sha, 'sync ledger from web').then(function (put) {
+        if (put && put.conflict) {
+          // 并发冲突：再拉一次合并重试一次
+          return ghFetchRemote(syncCfg).then(function (r2) {
+            state = r2.exists ? J.syncMerge(state, r2.data) : state;
+            save({ skipSync: true, keepTimestamp: true });
+            return ghPutRemote(syncCfg, state, r2.sha || '', 'sync ledger merge retry');
+          });
+        }
+        return put;
+      }).then(function (put) {
+        if (put && put.sha) syncCfg.sha = put.sha;
+        syncCfg.lastSyncAt = new Date().toISOString();
+        syncCfg.lastErr = '';
+        saveSyncCfg();
+        if (!o.silent) toast('云同步完成');
+        render();
+        return true;
+      });
+    }).catch(function (err) {
+      syncCfg.lastErr = String((err && err.message) || err || '网络错误').slice(0, 80);
+      saveSyncCfg();
+      if (!o.silent) toast('同步失败：' + syncCfg.lastErr);
+      if (route().name === 'settings') render();
+      return false;
+    }).finally(function () {
+      syncing = false;
+    });
+  }
+
+  function scheduleSyncPush() {
+    if (demoMode || !syncCfg || !syncCfg.enabled || !syncCfg.token || !syncCfg.repo) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(function () {
+      syncNow({ silent: true });
+    }, 1500);
+  }
+
+  function markDeleted(id) {
+    if (!id) return;
+    if (!state.deletedIds || typeof state.deletedIds !== 'object') state.deletedIds = {};
+    state.deletedIds[id] = Date.now();
   }
 
   function autoSnapshot() {
@@ -338,15 +512,24 @@
       groups[t.date].push(t);
     });
     var days = Object.keys(groups).sort().reverse();
-    // 当日合计使用当月全部流水，避免截断时小计失真
-    var dayTotals = {};
-    tx.forEach(function (t) { dayTotals[t.date] = (dayTotals[t.date] || 0) + (Number(t.amount) || 0); });
+    // 当日合计区分生活费与储值卡刷卡（刷卡不计入生活费小计）
+    var dayLive = {}, dayCard = {};
+    tx.forEach(function (t) {
+      if (t.cardSpend) dayCard[t.date] = (dayCard[t.date] || 0) + (Number(t.amount) || 0);
+      else dayLive[t.date] = (dayLive[t.date] || 0) + (Number(t.amount) || 0);
+    });
+    function fmtDayHeadSum(d) {
+      var lv = J.round2(dayLive[d] || 0), cd = J.round2(dayCard[d] || 0);
+      if (lv > 0 && cd > 0) return '¥' + J.money(lv) + ' · 卡¥' + J.moneyShort(cd);
+      if (lv > 0) return '¥' + J.money(lv);
+      return '卡内 ¥' + J.money(cd);
+    }
 
     var listHtml = days.length
       ? days.map(function (d) {
           return '<div class="bill-group">' +
             '<div class="bill-dayhead"><div class="dl">' + shortDayHead(d) + '</div>' +
-            '<span class="ds">¥' + J.money(dayTotals[d]) + '</span></div>' +
+            '<span class="ds">' + fmtDayHeadSum(d) + '</span></div>' +
             groups[d].map(function (t) { return rowHtml(t, false, false); }).join('') +
           '</div>';
         }).join('') +
@@ -433,7 +616,7 @@
           return '<span class="qtag g-' + rg + '">' + J.groupOf(rg).name + '</span>' + esc(x.cardName) + '充值 ¥' + J.moneyShort(x.amount) + '（计入生活费）';
         }
         if (x.kind === 'card-spend') {
-          return '<span class="qtag g-recharge">刷卡</span>' + esc(x.cardName) + (x.note && x.note !== '刷卡消费' ? ' · ' + esc(x.note) : '') + ' -¥' + J.moneyShort(x.amount) + '（扣余额）';
+          return '<span class="qtag g-recharge">刷卡</span>' + esc(x.cardName) + (x.note && x.note !== (x.cardName + '消费') ? ' · ' + esc(x.note) : '') + ' ¥' + J.moneyShort(x.amount) + '（记账单 · 不扣生活费）';
         }
         return '<span class="qtag g-' + x.group + '">' + J.groupOf(x.group).name + '</span>' + esc(x.note) + ' ¥' + J.moneyShort(x.amount);
       }
@@ -479,7 +662,7 @@
           return;
         }
         if (it.kind === 'card-spend') {
-          J.spendCard(state, it.cardId, it.amount, date, it.note);
+          J.spendCard(state, it.cardId, it.amount, date, it.note, { group: it.group });
           csCount++;
           csTotal += it.amount;
           return;
@@ -509,7 +692,7 @@
         toast(items[0].cardName + '充值 ¥' + J.money(recTotal) + ' 已计入生活费' + (c0 ? '（余额 ¥' + J.money(c0.balance) + '）' : ''));
       } else if (csCount && !txCount && !recCount) {
         var c1 = J.cardOf(state, items[0].cardId);
-        toast('已从' + items[0].cardName + '扣款 ¥' + J.money(csTotal) + (c1 ? '（余额 ¥' + J.money(c1.balance) + '，不重复计生活费）' : ''));
+        toast('已记账单 · ' + items[0].note + ' ¥' + J.money(csTotal) + (c1 ? '（扣' + c1.name + '余额 ¥' + J.money(c1.balance) + '，不计生活费）' : ''));
       } else if (recCount || csCount) {
         var segs = [];
         if (recCount) segs.push('充值计入 ¥' + J.money(recTotal));
@@ -582,7 +765,7 @@
   function cardPickHtml(selectedId, scope) {
     if (!state.cards || !state.cards.length) return '';
     return '<div class="field">' +
-      '<div class="flabel">扣款方式（选储值卡只扣余额，不重复计生活费）</div>' +
+      '<div class="flabel">扣款方式（选储值卡会记入账单并扣余额，不扣生活费）</div>' +
       '<div class="card-pick">' +
         '<button type="button" data-cardpick="" data-scope="' + scope + '" class="' + (!selectedId ? 'on' : '') + '">普通支出</button>' +
         state.cards.map(function (c) {
@@ -648,13 +831,19 @@
     var gk = J.groupOfTx(t);
     var g = J.groupOf(gk);
     var card = t.cardId ? J.cardOf(state, t.cardId) : (t.rechargeCardId ? J.cardOf(state, t.rechargeCardId) : null);
-    return '<button type="button" class="row"' + (noAct ? '' : ' data-act="open-tx" data-id="' + esc(t.id) + '"') + '>' +
+    var cardTag = '';
+    if (t.cardSpend) {
+      cardTag = '<span class="row-cardtag">' + esc(card ? card.name : '刷卡') + ' · 不计生活费</span>';
+    } else if (card) {
+      cardTag = '<span class="row-cardtag">' + esc(card.name) + '</span>';
+    }
+    return '<button type="button" class="row' + (t.cardSpend ? ' card-spend' : '') + '"' + (noAct ? '' : ' data-act="open-tx" data-id="' + esc(t.id) + '"') + '>' +
       '<span class="cat-ico g-' + gk + '">' + groupIcon(gk, label) + '</span>' +
       '<div class="row-main">' +
         '<span class="row-title">' + esc(label) + '</span>' +
         '<span class="row-cat g-' + gk + '">' + g.name + '</span>' +
-        (card ? '<span class="row-cardtag">' + esc(card.name) + '</span>' : '') +
-        (t.big ? '<span class="badge">大额</span>' : '') +
+        cardTag +
+        (t.big && !t.cardSpend ? '<span class="badge">大额</span>' : '') +
       '</div>' +
       '<span class="row-amt">¥' + J.money(t.amount) + '</span>' +
     '</button>';
@@ -720,10 +909,11 @@
       var cardId = getChoice(root, 'tx', 'cardpick') || '';
       var note = ($('#txNote').value || '').trim();
       if (cardId) {
-        var sp = J.spendCard(state, cardId, amt, date, note || '刷卡消费');
+        var sp = J.spendCard(state, cardId, amt, date, note, { group: group });
         ui.lastDate = date;
+        ui.listYM = J.ymOf(date);
         save();
-        toast('已从' + (sp ? sp.card.name : '储值卡') + '扣款 ¥' + J.money(amt) + (sp ? '（余额 ¥' + J.money(sp.card.balance) + '，不重复计生活费）' : ''));
+        toast('已记账单 · ' + (sp ? sp.tx.note : '刷卡消费') + ' ¥' + J.money(amt) + (sp ? '（扣' + sp.card.name + '余额 ¥' + J.money(sp.card.balance) + '，不计生活费）' : ''));
         render();
         return;
       }
@@ -824,16 +1014,23 @@
       '</div>' +
       '<div class="strip">' +
         '<div><small>生活费合计</small><b>¥' + J.money(st.total) + '</b></div>' +
-        '<div><small>笔数</small><b>' + st.txCount + '</b></div>' +
+        '<div><small>账单笔数</small><b>' + st.tx.length + '</b></div>' +
         '<div><small>大额</small><b class="' + (st.bigTotal ? 'amber' : '') + '">¥' + J.moneyShort(st.bigTotal) + '</b></div>' +
       '</div>' +
       '<div class="filters">' + filters.map(function (f) {
         return '<button data-act="filter" data-filter="' + f.k + '" class="' + f.cls + (ui.filter === f.k ? ' on' : '') + '">' + f.n + '</button>';
       }).join('') + '</div>' +
       (days.length ? days.map(function (d) {
-        var sum = groups[d].reduce(function (a, b) { return a + b.amount; }, 0);
+        var liveSum = 0, cardSum = 0;
+        groups[d].forEach(function (x) {
+          if (x.cardSpend) cardSum += Number(x.amount) || 0;
+          else liveSum += Number(x.amount) || 0;
+        });
+        var dsText = liveSum > 0 && cardSum > 0
+          ? ('¥' + J.money(liveSum) + ' · 卡¥' + J.moneyShort(cardSum))
+          : (liveSum > 0 ? ('¥' + J.money(liveSum)) : ('卡内 ¥' + J.money(cardSum)));
         return '<div class="bill-group">' +
-          '<div class="bill-dayhead"><div class="dl">' + shortDayHead(d) + '</div><span class="ds">¥' + J.money(sum) + '</span></div>' +
+          '<div class="bill-dayhead"><div class="dl">' + shortDayHead(d) + '</div><span class="ds">' + dsText + '</span></div>' +
           groups[d].map(function (t) { return rowHtml(t, false); }).join('') +
         '</div>';
       }).join('') : '<div class="empty"><p>' +
@@ -876,11 +1073,11 @@
       '<div class="sub-hero">' +
         '<div class="sub-hero-label">储值卡总余额（充值即计入生活费）</div>' +
         '<div class="hero-num">¥' + J.money(totalBal) + '</div>' +
-        '<div class="hero-sub">' + cards.length + ' 张卡片 · 刷卡与校准只扣余额，不重复计入生活费</div>' +
+        '<div class="hero-sub">' + cards.length + ' 张卡片 · 刷卡记入账单扣余额，不重复扣生活费</div>' +
       '</div>' +
       '<div class="section-title"><span>我的储值卡</span><button data-act="new-card">＋ 添加卡片</button></div>' +
       (listHtml || '<div class="empty" style="padding:26px 0"><p>还没有储值卡（如校园卡、饭卡、交通卡）</p><button class="primary sm" style="max-width:200px;margin:0 auto" data-act="new-card">＋ 添加一张</button></div>') +
-      '<div class="tip">往储值卡充值会直接计入当月生活费（归入卡片默认大类）；后续刷卡（如快速记账「校园卡 食堂 15」）或点「校准余额」只变动卡内余额，避免同一笔钱算两次。</div>';
+      '<div class="tip">往储值卡充值会直接计入当月生活费（归入卡片默认大类）；后续刷卡（如快速记账「校园卡 食堂 15」）也会记在账单里并扣卡余额，但不会重复扣生活费；点「校准余额」可直接对平余额。</div>';
   }
 
   function viewWishesInner() {
@@ -1036,9 +1233,10 @@
     var yearAvg = yearCount > 0 ? J.round2(yearTotal / yearCount) : 0;
     var curLive = statsByYM[cur] || J.monthStats(state, cur);
 
-    // 本月核心指标：日均 / 单笔最高 / 笔数
+    // 本月核心指标：日均 / 单笔最高 / 笔数（按生活费口径，不含储值卡刷卡）
+    var curLiving = curLive.livingTx || curLive.tx.filter(J.isLivingTx);
     var maxTx = null;
-    curLive.tx.forEach(function (t) {
+    curLiving.forEach(function (t) {
       if (!maxTx || Number(t.amount) > Number(maxTx.amount)) maxTx = t;
     });
     var actSubs = activeSubs();
@@ -1061,7 +1259,7 @@
       };
       var ymMap = {};
       state.tx.forEach(function (t) {
-        if (!t.date || t.date.slice(0, 4) !== year) return;
+        if (!J.isLivingTx(t) || !t.date || t.date.slice(0, 4) !== year) return;
         var amt = Number(t.amount) || 0;
         var gk = J.groupOfTx(t);
         gMap[gk].amount += amt;
@@ -1107,7 +1305,7 @@
     var firstDow = new Date(Date.UTC(pFirst.y, pFirst.m - 1, 1)).getUTCDay();
     var leadBlanks = (firstDow + 6) % 7;
     var byDay = {}, byDayCnt = {};
-    curLive.tx.forEach(function (t) {
+    curLiving.forEach(function (t) {
       byDay[t.date] = (byDay[t.date] || 0) + (Number(t.amount) || 0);
       byDayCnt[t.date] = (byDayCnt[t.date] || 0) + 1;
     });
@@ -1359,6 +1557,21 @@
   /* ================= 设置 ================= */
 
   function viewSettings() {
+    var syncReady = !!(syncCfg && syncCfg.enabled && syncCfg.token && syncCfg.repo);
+    var syncSub = '私有仓库同步，与电脑本地 MCP 互通（Token 仅存本机）';
+    var dotCls = '';
+    if (syncReady) {
+      if (syncCfg.lastErr) {
+        dotCls = ' err';
+        syncSub = '上次同步失败：' + syncCfg.lastErr;
+      } else if (syncCfg.lastSyncAt) {
+        dotCls = ' ok';
+        syncSub = '已同步 · ' + syncCfg.lastSyncAt.slice(5, 16).replace('T', ' ') + ' · ' + syncCfg.repo;
+      } else {
+        dotCls = ' ok';
+        syncSub = '已启用 · ' + syncCfg.repo;
+      }
+    }
     return '<div class="screen">' +
       '<div class="set-group">' +
         '<h3>预算与偏好</h3>' +
@@ -1373,6 +1586,16 @@
         '<div class="setrow">' +
           '<div class="st"><b>大额阈值</b><small>单笔达到此金额自动标记为大额</small></div>' +
           '<input type="number" id="setBig" value="' + (state.settings.bigThreshold || 500) + '" step="100" min="0">' +
+        '</div>' +
+      '</div>' +
+      '<div class="set-group">' +
+        '<h3>云同步（GitHub 私有库）</h3>' +
+        '<div class="setrow">' +
+          '<div class="st"><b><span class="sync-dot' + dotCls + '"></span>' + (syncReady ? '已开启云同步' : '未开启云同步') + '</b><small>' + esc(syncSub) + '</small></div>' +
+          '<div class="sync-acts">' +
+            (syncReady ? '<button class="act" data-act="sync-now">同步</button>' : '') +
+            '<button class="act" data-act="open-sync">' + (syncReady ? '设置' : '配置') + '</button>' +
+          '</div>' +
         '</div>' +
       '</div>' +
       '<div class="set-group">' +
@@ -1404,14 +1627,15 @@
   }
 
   function exportCSV() {
-    var rows = [['日期', '大类', '备注', '金额', '大额']];
+    var rows = [['日期', '大类', '备注', '金额', '大额', '计入生活费']];
     state.tx.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (t) {
       rows.push([
         t.date,
         J.groupOf(J.groupOfTx(t)).name,
         J.displayNote(t),
         t.amount.toFixed(2),
-        t.big ? '是' : ''
+        t.big && !t.cardSpend ? '是' : '',
+        t.cardSpend ? '否（储值卡刷卡）' : '是'
       ]);
     });
     var csv = rows.map(function (r) {
@@ -1487,11 +1711,15 @@
     var curNote = J.displayNote(t);
     var curGroup = J.groupOfTx(t);
     var curCardId = t.cardId || '';
+    var spendCardObj = curCardId ? J.cardOf(state, curCardId) : null;
     var rechargeCard = t.rechargeCardId ? J.cardOf(state, t.rechargeCardId) : null;
+    var subText = t.date + ' · ' + J.groupOf(curGroup).name +
+      (t.cardSpend ? (' · ' + (spendCardObj ? esc(spendCardObj.name) : '储值卡') + '刷卡（不计生活费）') :
+        (rechargeCard ? (' · ' + esc(rechargeCard.name) + '充值') : ''));
     var mask = openMask(
       '<div class="handle"></div>' +
       '<h3>改这笔</h3>' +
-      '<p class="sub">' + t.date + ' · ' + J.groupOf(curGroup).name + (rechargeCard ? ' · ' + esc(rechargeCard.name) + '充值' : '') + '</p>' +
+      '<p class="sub">' + subText + '</p>' +
       '<div class="amount-box"><span class="cny">¥</span>' +
         '<input id="shAmount" class="amount-input" type="text" inputmode="decimal" value="' + t.amount.toFixed(2) + '"></div>' +
       '<div class="field"><div class="flabel">大类</div><div class="groups-pick">' + groupsHtml(curGroup, 'shtx') + '</div></div>' +
@@ -1500,14 +1728,14 @@
         '<label class="fbox"><span>日期</span><input id="shDate" type="date" value="' + t.date + '"></label>' +
       '</div>' +
       (curCardId ? cardPickHtml(curCardId, 'shtx') : '') +
-      '<div class="switch-row"><div class="sw-text"><b>特别支出 / 大额</b><small>在月统计里单独列出</small></div>' +
-        '<button type="button" class="switch' + (t.big ? ' on' : '') + '" id="shBig"><i></i></button></div>' +
+      (t.cardSpend ? '' : '<div class="switch-row"><div class="sw-text"><b>特别支出 / 大额</b><small>在月统计里单独列出</small></div>' +
+        '<button type="button" class="switch' + (t.big ? ' on' : '') + '" id="shBig"><i></i></button></div>') +
       '<button class="primary" id="shSave">保存修改</button>' +
       '<button class="primary warn sm" id="shDel">删掉这笔</button>'
     );
     wireChoices(mask);
     var big = $('#shBig', mask);
-    big.addEventListener('click', function () { big.classList.toggle('on'); });
+    if (big) big.addEventListener('click', function () { big.classList.toggle('on'); });
     $('#shSave', mask).addEventListener('click', function () {
       var amt = parseAmount($('#shAmount', mask).value);
       if (!amt) { toast('金额不能为空'); return; }
@@ -1517,14 +1745,15 @@
       } else if (curCardId) {
         var newCardId = (state.cards && state.cards.length) ? (getChoice(mask, 'shtx', 'cardpick') || '') : curCardId;
         J.adjustCardForTx(state, curCardId, oldAmt, newCardId, amt);
-        if (newCardId) t.cardId = newCardId;
-        else delete t.cardId;
+        if (newCardId) { t.cardId = newCardId; t.cardSpend = true; }
+        else { delete t.cardId; delete t.cardSpend; }
       }
       t.amount = amt;
       t.group = getChoice(mask, 'shtx', 'group') || curGroup;
       t.date = $('#shDate', mask).value || t.date;
       t.note = ($('#shNote', mask).value || '').trim() || J.groupOf(t.group).name;
-      t.big = big.classList.contains('on');
+      t.big = big ? big.classList.contains('on') : false;
+      t.updatedAt = Date.now();
       ui.listYM = J.ymOf(t.date);
       save();
       closeMask();
@@ -1537,6 +1766,7 @@
       if (t.rechargeCardId) J.adjustCardForRechargeTx(state, t.rechargeCardId, Number(t.amount) || 0, 0, t.id);
       else if (t.cardId) J.adjustCardForTx(state, t.cardId, Number(t.amount) || 0, null, 0);
       state.tx = state.tx.filter(function (x) { return x.id !== id; });
+      markDeleted(id);
       save();
       closeMask();
       toast('已删除');
@@ -1675,9 +1905,15 @@
           }).join('') +
         '</div>'
       : '';
-    var sps = (c.spends || []).slice().reverse().slice(0, 5);
+    var txSpends = (state.tx || []).filter(function (t) { return t.cardSpend && t.cardId === c.id; }).map(function (t) {
+      return { date: t.date, amount: t.amount, note: J.displayNote(t), at: t.at || 0 };
+    });
+    var sps = txSpends.concat(c.spends || []).sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return (b.at || 0) - (a.at || 0);
+    }).slice(0, 5);
     var spHtml = sps.length
-      ? '<div class="section-block" style="margin-top:12px"><h3>最近刷卡 / 校准 <span>只扣余额</span></h3>' +
+      ? '<div class="section-block" style="margin-top:12px"><h3>最近刷卡 / 校准 <span>记账单 · 不计生活费</span></h3>' +
           sps.map(function (r) {
             return '<div class="minirow"><span class="n">' + esc(r.note || '刷卡消费') + '</span><span class="d">' + r.date + '</span><span class="v">-¥' + J.money(r.amount) + '</span></div>';
           }).join('') +
@@ -1714,6 +1950,7 @@
     $('#csDel', mask).addEventListener('click', function () {
       if (!confirm('删除储值卡「' + c.name + '」？\n已记过的历史消费账单会保留。')) return;
       state.cards = (state.cards || []).filter(function (x) { return x.id !== id; });
+      markDeleted(id);
       save();
       closeMask();
       toast('卡片已删除');
@@ -1932,6 +2169,7 @@
     $('#wdDel', mask).addEventListener('click', function () {
       if (!confirm('删除心愿「' + w.name + '」？')) return;
       state.wishes = (state.wishes || []).filter(function (x) { return x.id !== id; });
+      markDeleted(id);
       save();
       closeMask();
       toast('已删除心愿');
@@ -1987,11 +2225,57 @@
     $('#shSubDel', mask).addEventListener('click', function () {
       if (!confirm('删掉订阅「' + s.name + '」？\n历史月份里它摊的钱也会一起消失。\n如果只是退订，把上面的「停用日期」改成今天，历史就不会变。')) return;
       state.subs = state.subs.filter(function (x) { return x.id !== id; });
+      markDeleted(id);
       save();
       closeMask();
       toast('订阅已删除');
       render();
     });
+  }
+
+  function openSyncSheet() {
+    var cfg = syncCfg || loadSyncCfg();
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>云同步（GitHub 私有库）</h3>' +
+      '<p class="sub">手机网页与电脑本地 MCP 共享同一份私有账本。Token 仅保存在当前设备本地，绝不写入代码或备份。</p>' +
+      '<div class="switch-row" style="margin-top:8px"><div class="sw-text"><b>开启自动云同步</b><small>打开时自动拉取，记账后自动同步到私有仓库</small></div>' +
+        '<button type="button" class="switch' + (cfg.enabled ? ' on' : '') + '" id="syOn"><i></i></button></div>' +
+      '<div class="field"><div class="flabel">私有仓库（owner/repo）</div><div class="fbox"><input id="syRepo" value="' + esc(cfg.repo || '2yzc7y4kvp-maker/jizhang-data') + '" placeholder="2yzc7y4kvp-maker/jizhang-data" autocomplete="off"></div></div>' +
+      '<div class="field"><div class="flabel">账本文件名</div><div class="fbox"><input id="syPath" value="' + esc(cfg.path || 'ledger.json') + '" placeholder="ledger.json" autocomplete="off"></div></div>' +
+      '<div class="field"><div class="flabel">GitHub Fine-grained Token（仅勾选此私有库 Contents 读写）</div><div class="fbox"><input id="syTok" type="password" value="' + esc(cfg.token || '') + '" placeholder="github_pat_..." autocomplete="off"></div></div>' +
+      '<button class="primary" id="sySave">保存并立即同步</button>' +
+      (cfg.token ? '<button class="primary warn sm" id="syClear">清除本机 Token 并关闭</button>' : '')
+    );
+    var sw = $('#syOn', mask);
+    sw.addEventListener('click', function () { sw.classList.toggle('on'); });
+    $('#sySave', mask).addEventListener('click', function () {
+      var repo = ($('#syRepo', mask).value || '').trim();
+      var path = ($('#syPath', mask).value || '').trim() || 'ledger.json';
+      var tok = ($('#syTok', mask).value || '').trim();
+      var on = sw.classList.contains('on');
+      if (on && (!repo || !tok)) { toast('开启同步需要填写仓库和 Token'); return; }
+      syncCfg = Object.assign(cfg, { enabled: on, repo: repo, path: path, token: tok, lastErr: '' });
+      saveSyncCfg();
+      closeMask();
+      if (on) {
+        toast('正在连接私有仓库…');
+        syncNow({ silent: false });
+      } else {
+        toast('已保存设置');
+        render();
+      }
+    });
+    var clr = $('#syClear', mask);
+    if (clr) {
+      clr.addEventListener('click', function () {
+        syncCfg = Object.assign(cfg, { enabled: false, token: '', sha: '', lastErr: '' });
+        saveSyncCfg();
+        closeMask();
+        toast('已清除本机 Token');
+        render();
+      });
+    }
   }
 
   /* ================= 事件 ================= */
@@ -2139,6 +2423,8 @@
     'new-sub': function () { ui.mode = 'sub'; go('#/add'); },
     'go-add': function () { go('#/add'); },
     'copy-summary': function () {},
+    'open-sync': openSyncSheet,
+    'sync-now': function () { toast('正在同步…'); syncNow({ silent: false }); },
     'export-json': exportJSON,
     'export-csv': exportCSV,
     'import-json': function () { var f = $('#importFile'); if (f) f.click(); },
@@ -2206,7 +2492,8 @@
       tx(cur, 3, 894, 'game', 'alipay', '三个 3A 游戏', true),
       tx(cur, 4, 38, 'food', 'wechat', '食堂'),
       tx(cur, 4, 15, 'food', 'alipay', '咖啡'),
-      tx(cur, 5, 215, 'shop', 'icbc', '超市囤货')
+      tx(cur, 5, 215, 'shop', 'icbc', '超市囤货'),
+      { id: 'demo-cs1', date: d(cur, Math.min(5, todayDay)), amount: 15, group: 'food', cardId: 'demo-c1', cardSpend: true, note: '校园食堂午饭', big: false, at: Date.now() + 10 }
     ];
     var subs = [
       { id: 'demo-s1', name: '网易云音乐', amount: 168, cycle: 'yearly', start: J.addMonthsClamped(today, -6).slice(0, 7) + '-15', endDate: null, pay: 'icbc', note: '年费', createdAt: Date.now() },
@@ -2229,9 +2516,13 @@
     var q = new URLSearchParams(location.search);
     demoMode = q.get('demo') === '1';
     storageOK = testStorage();
+    syncCfg = loadSyncCfg();
     state = demoMode ? demoState() : loadState();
     autoSnapshot();
     autoRolloverBudget();
+    if (!demoMode && syncCfg.enabled && syncCfg.token && syncCfg.repo) {
+      setTimeout(function () { syncNow({ silent: true }); }, 120);
+    }
 
     $$('.tab').forEach(function (a) {
       a.addEventListener('click', function () {
