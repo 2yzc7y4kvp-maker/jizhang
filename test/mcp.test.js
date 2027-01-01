@@ -70,6 +70,8 @@ async function main() {
   try {
     const init = await client.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } });
     check('MCP initialize 成功', init.result && init.result.serverInfo && init.result.serverInfo.name === 'jizhang-mcp');
+    const ins = (init.result && init.result.instructions) || '';
+    check('MCP initialize 下发《月账》记账规则', ins.includes('只按「日常生活费」口径') && ins.includes('饮食') && ins.includes('大额/特别支出') && ins.includes('绝不从心愿单已攒金额里倒扣') && ins.includes('储值卡充值') && ins.includes('按天均摊算月均成本'), ins.slice(0, 120));
 
     const tools = await client.rpc('tools/list', {});
     const names = (tools.result.tools || []).map(t => t.name);

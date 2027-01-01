@@ -305,5 +305,17 @@ eq('识图识别普通饮食', visItems[0].kind === 'tx' && visItems[0].amount =
 eq('识图自动关联校园卡刷卡', visItems[1].kind === 'card-spend' && visItems[1].cardId === 'cb1' && visItems[1].amount === 15, true);
 eq('识图大额项自动标 big 且不计生活费', visItems[2].big === true && J.isLivingTx(visItems[2]) === false, true);
 
+/* ---------- 识图系统提示词：遵守用户给定的《月账》完整记账规则 ---------- */
+const vp = J.visionSysPrompt({ today: '2027-01-01', bigThreshold: 500, cards: [{ name: '校园卡' }] });
+ok('识图提示词包含三大类及各自例子', vp.includes('"food"=饮食（早午晚饭、外卖、食堂、奶茶、咖啡、零食、水果等）') && vp.includes('"life"=生活（交通、日用、超市、购物、数码、学习、房租等）') && vp.includes('"game"=游戏（Steam、主机、点卡、皮肤、氪金、加速器等）'));
+ok('识图提示词要求备注写具体消费内容，KFC 50 归饮食备注 KFC', vp.includes('KFC 50 必须输出 group="food"、note="KFC"') && vp.includes('禁止写「其他」'));
+ok('识图提示词：金额取最终实付，忽略支付渠道', vp.includes('最终实付金额') && vp.includes('不记录也不输出支付方式'));
+ok('识图提示词：储值卡充值即使超过阈值仍计入生活费', vp.includes('即使单笔 ≥ ¥500') && vp.includes('kind="recharge"') && vp.includes('归入该卡默认大类'));
+ok('识图提示词：储值卡刷卡记账单但不计入生活费', vp.includes('kind="card-spend"') && vp.includes('但不计入生活费（生活费只在充值那一次扣）'));
+ok('识图提示词：普通消费达到大额阈值仍输出、由后台标大额剔除', vp.includes('普通消费单笔实付 ≥ ¥500（当前大额阈值）') && vp.includes('自动标为大额并排除在生活费外'));
+ok('识图提示词：订阅独立管理不计入生活费、心愿攒钱等不输出', vp.includes('月度/季度/年度均独立管理，不计入生活费') && vp.includes('心愿单攒钱等非直接消费记录'));
+ok('识图提示词：可用储值卡名和动态大额阈值生效', vp.includes('可用卡：校园卡') && J.visionSysPrompt({ today: '2027-01-01', bigThreshold: 300, cards: [] }).includes('¥300'));
+ok('识图提示词：无日期按 today 补齐且多笔拆单', vp.includes('完全没日期填 2027-01-01') && vp.includes('逐笔拆成多个 items'));
+
 console.log('\n' + pass + ' 通过, ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

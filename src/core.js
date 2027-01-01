@@ -998,6 +998,30 @@
     return items;
   }
 
+  /* 识图系统提示词：口径以用户 2027-01-01 给定的《月账》完整记账规则为准 */
+  function visionSysPrompt(opts) {
+    var o = opts || {};
+    var today = o.today || todayStr();
+    var th = typeof o.bigThreshold === 'number' ? o.bigThreshold : 500;
+    var cards = Array.isArray(o.cards) ? o.cards : [];
+    var cardNames = cards.map(function (c) { return String((c && c.name) || '').trim(); }).filter(Boolean).join('、') || '无';
+    return [
+      '你是「月账」的中文记账识图助手。只从图片（消费小票、微信/支付宝/银行卡付款截图、外卖订单、储值卡消费/充值记录等）中提取实际发生的消费或充值，只返回严格 JSON，不要 markdown 代码块和任何解释。',
+      '返回格式：{"items":[{"kind":"tx","amount":28.5,"note":"瑞幸咖啡","group":"food","date":"' + today + '","cardName":""}]}',
+      '规则：',
+      '1. amount 必须是最终实付金额（正数），忽略原价、划线价、优惠/满减、订单号、账户余额；同一笔订单只输出一条。',
+      '2. group 只能三选一："food"=饮食（早午晚饭、外卖、食堂、奶茶、咖啡、零食、水果等）；"life"=生活（交通、日用、超市、购物、数码、学习、房租等）；"game"=游戏（Steam、主机、点卡、皮肤、氪金、加速器等）。按消费内容判断，图片里已写明三大类时优先采用。',
+      '3. note 是具体消费内容或商户名，简短明确（一般不超过16字，如 KFC、瑞幸咖啡、地铁、Steam），禁止写「其他」「消费」「支出」这类空泛备注。例如 KFC 50 必须输出 group="food"、note="KFC"。',
+      '4. date 用 YYYY-MM-DD：图里有日期就填对应日期，缺年份按 ' + today.slice(0, 4) + ' 年补全，完全没日期填 ' + today + '。',
+      '5. kind 按是否储值卡区分：普通消费 kind="tx"；给已有储值卡（可用卡：' + cardNames + '）充值 kind="recharge" 并在 cardName 填卡名；用已有储值卡刷卡消费 kind="card-spend" 并在 cardName 填卡名。找不到对应储值卡时一律按普通消费 tx。',
+      '6. 储值卡充值是计入当月生活费的：归入该卡默认大类，金额再大（即使单笔 ≥ ¥' + th + '）也必须用 kind="recharge" 输出并照常计入；储值卡刷卡只扣卡内余额、记录在账单里但不计入生活费（生活费只在充值那一次扣）。',
+      '7. 普通消费单笔实付 ≥ ¥' + th + '（当前大额阈值）属于「大额/特别支出」：仍然输出为 kind="tx"，金额保持实付原值，不要拆分或改写；后台会自动标为大额并排除在生活费外。',
+      '8. 不输出订阅会员（月度/季度/年度均独立管理，不计入生活费）、储值卡初始余额、余额校准、心愿单攒钱等非直接消费记录。',
+      '9. 不记录也不输出支付方式（微信、支付宝、银行卡不区分）。',
+      '10. 一张账单/订单截图含多笔实际消费时逐笔拆成多个 items；没有有效消费返回 {"items":[]}。'
+    ].join('\n');
+  }
+
   /* 解析 AI 视觉模型返回的账单 JSON（容错处理 markdown 代码块，自动匹配储值卡与三大类） */
   function parseVisionResult(rawText, opts) {
     var o = opts || {};
@@ -1254,7 +1278,7 @@
     wishOf: wishOf, wishesSummary: wishesSummary, addWish: addWish,
     saveToWish: saveToWish, buyWish: buyWish,
     monthSurplus: monthSurplus, transferSurplusToWish: transferSurplusToWish, autoRolloverSurplus: autoRolloverSurplus,
-    guessCategory: guessCategory, parseQuickInput: parseQuickInput, parseVisionResult: parseVisionResult,
+    guessCategory: guessCategory, parseQuickInput: parseQuickInput, visionSysPrompt: visionSysPrompt, parseVisionResult: parseVisionResult,
     pendingSubs: pendingSubs, budgetStats: budgetStats,
     uid: uid, migrate: migrate, syncMerge: syncMerge, emptyState: emptyState
   };

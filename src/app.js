@@ -397,16 +397,11 @@
     var url = String(cfg.baseUrl || 'https://api.deepseek.com/chat/completions').trim();
     var model = String(cfg.model || 'deepseek-flash').trim();
     var today = J.todayStr();
-    var cardNames = (state.cards || []).map(function (c) { return c.name; }).join('、');
-    var sysPrompt = '你是一个精准的中文记账识图助手。请从图片（消费小票、微信/支付宝付款截图、外卖订单、校园卡消费/充值记录等）中提取所有实际发生的消费或充值记录，只返回纯 JSON，不要任何多余解释。\n' +
-      '返回格式：{"items":[{"kind":"tx","amount":28.5,"note":"瑞幸咖啡","group":"food","date":"' + today + '","cardName":""}]}\n' +
-      '规则：\n' +
-      '1. amount 必须是最终实付金额（正数），忽略原价、满减前金额、优惠额、订单号和账户余额；\n' +
-      '2. group 只能是 "food"（饮食/外卖/奶茶/食堂/零食/水果）、"game"（游戏/Steam/氪金/点卡）、"life"（其余生活/交通/购物/日用/数码）；\n' +
-      '3. note 写简短明确的商户或消费内容（不超过16字，如「麦当劳」「食堂」「超市」）；\n' +
-      '4. date 格式 YYYY-MM-DD；图里看清具体日期就填对应日期，看不清年份按 ' + today.slice(0, 4) + ' 年补全，完全没日期就填 ' + today + '；\n' +
-      '5. 若图片是给用户已有储值卡（' + (cardNames || '无') + '）充值，kind 设为 "recharge" 且 cardName 填卡名；若是用已有储值卡刷卡消费，kind 设为 "card-spend" 且 cardName 填卡名；其余普通消费 kind 设为 "tx"；\n' +
-      '6. 一张账单列表截图若含多笔消费，按每笔拆成 items 数组中的多项；若图中无有效消费，返回 {"items":[]}。';
+    var sysPrompt = J.visionSysPrompt({
+      today: today,
+      bigThreshold: state.settings.bigThreshold || 500,
+      cards: state.cards || []
+    });
 
     var body = {
       model: model,
