@@ -76,33 +76,36 @@ const state = st([
 ], [Object.assign({}, yearly, { start: '2025-03-15' })]);
 
 const s = J.monthStats(state, '2025-11', '2025-12-05');
-close('11 月流水', s.txTotal, 1625);
+close('11 月生活费流水不含大额', s.txTotal, 32);
 close('11 月订阅均摊独立统计', s.subTotal, 168 * 30 / 365);
-close('11 月生活费合计不含订阅', s.total, 1625);
-close('11 月大额', s.bigTotal, 1593);
-eq('三大类含饮食 32', s.byGroup.find(g => g.key === 'food').amount, 32);
-eq('三大类含生活 699', s.byGroup.find(g => g.key === 'life').amount, 699);
-eq('三大类含游戏 894', s.byGroup.find(g => g.key === 'game').amount, 894);
+close('11 月生活费合计不含大额与订阅', s.total, 32);
+close('11 月大额独立汇总', s.bigTotal, 1593);
+eq('三大类只统计生活费：饮食 32', s.byGroup.find(g => g.key === 'food').amount, 32);
+eq('三大类不含大额：生活 0', s.byGroup.find(g => g.key === 'life').amount, 0);
+eq('三大类不含大额：游戏 0', s.byGroup.find(g => g.key === 'game').amount, 0);
 eq('大额笔数', s.bigItems.length, 2);
 eq('大额排序', s.bigItems[0].amount, 894);
 eq('无历史时不报总量异常', s.anomalies.filter(a => a.kind === 'up').length, 0);
-ok('大额占比报警', s.anomalies.some(a => a.kind === 'big'));
 ok('总结文字有多行', s.text.split('\n').length >= 3);
-ok('总结文字注明订阅不计入生活费', s.text.includes('不计入生活费'));
+ok('总结文字注明大额与订阅不计入生活费', s.text.includes('不计入生活费') && s.text.includes('大额特别支出'));
 
-/* 历史异常 */
+/* 历史异常（按日常生活费口径对比） */
 const old = [];
 for (let m = 7; m <= 9; m++) {
-  old.push({ id: 'x' + m, date: '2025-0' + m + '-05', amount: 800, cat: 'food', pay: 'wechat', note: '', big: false });
+  old.push({ id: 'x' + m, date: '2025-0' + m + '-05', amount: 400, cat: 'food', pay: 'wechat', note: '', big: false });
 }
-old.push({ id: 'y1', date: '2025-08-06', amount: 200, cat: 'traffic', pay: 'wechat', note: '', big: false });
-old.push({ id: 'y2', date: '2025-09-06', amount: 200, cat: 'traffic', pay: 'wechat', note: '', big: false });
-old.push({ id: 'y3', date: '2025-07-06', amount: 200, cat: 'traffic', pay: 'wechat', note: '', big: false });
-const s2 = J.monthStats(st(old.concat(state.tx), state.subs), '2025-11', '2025-12-05');
-ok('高于均值报警', s2.anomalies.some(a => a.kind === 'up'));
-ok('大额占比报警', s2.anomalies.some(a => a.kind === 'big'));
-ok('差值算对', s2.deltaPct > 0);
-ok('按备注汇总包含最大项', s2.byNote[0].name === '三个 3A' && s2.byNote[0].amount === 894);
+old.push({ id: 'y1', date: '2025-08-06', amount: 100, cat: 'traffic', pay: 'wechat', note: '', big: false });
+old.push({ id: 'y2', date: '2025-09-06', amount: 100, cat: 'traffic', pay: 'wechat', note: '', big: false });
+old.push({ id: 'y3', date: '2025-07-06', amount: 100, cat: 'traffic', pay: 'wechat', note: '', big: false });
+const highCur = [
+  { id: 'h1', date: '2025-11-05', amount: 450, group: 'food', note: '聚餐', big: false },
+  { id: 'h2', date: '2025-11-09', amount: 450, group: 'life', note: '购物', big: false },
+  { id: 'h3', date: '2025-11-12', amount: 900, group: 'game', note: '主机', big: true }
+];
+const s2 = J.monthStats(st(old.concat(highCur), state.subs), '2025-11', '2025-12-05');
+ok('高于均值报警（仅按生活费 900 vs 均值 500）', s2.anomalies.some(a => a.kind === 'up'));
+ok('差值算对', s2.deltaPct === 80);
+ok('按备注排行只含生活费不含大额主机', s2.byNote.length === 2 && !s2.byNote.some(n => n.name === '主机'));
 eq('旧数据无备注时保留分类名展示', J.displayNote({ cat: 'food', note: '' }), '餐饮');
 eq('有备注时优先展示备注', J.displayNote({ cat: 'other', note: 'kfc' }), 'kfc');
 
@@ -264,7 +267,7 @@ const qwSave = J.parseQuickInput('攒 iPhone Air 500', { wishes: wState.wishes }
 eq('快速记账识别心愿攒钱', qwSave.length === 1 && qwSave[0].kind === 'wish-save' && qwSave[0].wishId === w1.id && qwSave[0].amount === 500, true);
 
 J.buyWish(wState, w1.id, { date: '2026-12-23', amount: 5999 });
-eq('买下心愿时只把补差额计入生活费', !!w1.boughtAt && w1.topUpAmount === 4499 && wState.tx.length === 1 && wState.tx[0].amount === 4499 && wState.tx[0].big === true, true);
+eq('买下心愿时补差额计入生活费（不按大额剔除）', !!w1.boughtAt && w1.topUpAmount === 4499 && wState.tx.length === 1 && wState.tx[0].amount === 4499 && wState.tx[0].big === false && J.monthStats(wState, '2026-12', '2026-12-23').total === 4499, true);
 
 const wFull = J.addWish(wState, { name: 'AirPods', target: 999, saved: 1000, group: 'life' });
 const buyFull = J.buyWish(wState, wFull.id, { date: '2026-12-23', amount: 999 });
@@ -289,6 +292,18 @@ eq('已结转月份不重复结转', J.autoRolloverSurplus(rState, '2026-12-23')
 const curDep = J.transferSurplusToWish(rState, '2026-12', 'rw1', { today: '2026-12-23' });
 eq('当月剩余 600 手动存入心愿单', curDep.ok && curDep.amount === 600 && rState.wishes[0].saved === 1800, true);
 eq('当月存入后剩余可转为 0', J.monthSurplus(rState, '2026-12', '2026-12-23'), 0);
+
+/* ---------- 储值卡大额充值仍计入生活费 & 识图 JSON 解析 ---------- */
+const bigRecState = J.migrate({ cards: [{ id: 'cb1', name: '校园卡', balance: 0, defaultGroup: 'food', recharges: [], spends: [] }] });
+J.rechargeCard(bigRecState, 'cb1', 600, '2026-12-23', '学期充值');
+eq('储值卡充值 600 即使超阈值仍计入生活费', bigRecState.tx[0].big === false && J.monthStats(bigRecState, '2026-12', '2026-12-23').total === 600, true);
+
+const visRaw = '```json\n{"items":[{"kind":"tx","amount":"34.50","note":"瑞幸咖啡","group":"food","date":"2027-01-01"},{"kind":"card-spend","amount":15,"note":"食堂","cardName":"校园卡","date":"2027-01-01"},{"kind":"tx","amount":899,"note":"降噪耳机","group":"life"},{"kind":"tx","amount":-5,"note":"无效"}]}\n```';
+const visItems = J.parseVisionResult(visRaw, { today: '2027-01-01', bigThreshold: 500, cards: bigRecState.cards });
+eq('识图解析过滤无效项并拆出 3 笔', visItems.length, 3);
+eq('识图识别普通饮食', visItems[0].kind === 'tx' && visItems[0].amount === 34.5 && visItems[0].group === 'food', true);
+eq('识图自动关联校园卡刷卡', visItems[1].kind === 'card-spend' && visItems[1].cardId === 'cb1' && visItems[1].amount === 15, true);
+eq('识图大额项自动标 big 且不计生活费', visItems[2].big === true && J.isLivingTx(visItems[2]) === false, true);
 
 console.log('\n' + pass + ' 通过, ' + fail + ' 失败');
 process.exit(fail ? 1 : 0);

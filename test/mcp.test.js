@@ -78,11 +78,11 @@ async function main() {
     const rRec = await client.call('card_recharge', { card_name: '校园卡', amount: 200, date: '2027-01-01' });
     check('MCP 校园卡充值加余额且计入生活费', !rRec.isError && rRec.data.balance === 300 && rRec.data.countsInLivingExpense === true, rRec.text);
 
-    const rSpend = await client.call('quick_add', { text: '校园卡 食堂 18 晚饭 32', date: '2027-01-01' });
-    check('MCP quick_add 同时支持刷卡记账单(不扣生活费)+普通生活费', !rSpend.isError && rSpend.data.monthLivingSpent === 232 && rSpend.data.added.length === 2, rSpend.text);
+    const rSpend = await client.call('quick_add', { text: '校园卡 食堂 18 晚饭 32 耳机 899', date: '2027-01-01' });
+    check('MCP quick_add 同时支持刷卡(不扣生活费)+大额(不扣生活费)+普通生活费', !rSpend.isError && rSpend.data.monthLivingSpent === 232 && rSpend.data.added.length === 3 && rSpend.data.added[2].countsInLivingExpense === false, rSpend.text);
 
     const rList = await client.call('list_transactions', { ym: '2027-01' });
-    check('MCP list_transactions 包含刷卡账单且生活费汇总只算 232', !rList.isError && rList.data.count === 3 && rList.data.livingTotal === 232 && rList.data.cardSpendTotal === 18, rList.text);
+    check('MCP list_transactions 含刷卡与大额且生活费汇总只算 232', !rList.isError && rList.data.count === 4 && rList.data.livingTotal === 232 && rList.data.cardSpendTotal === 18 && rList.data.bigTotal === 899, rList.text);
 
     const cardTx = rList.data.items.find(x => x.cardSpend);
     const rDelNoConfirm = await client.call('delete_transaction', { id: cardTx.id, confirm: false });

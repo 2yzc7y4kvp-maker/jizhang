@@ -225,9 +225,9 @@
     return (tx || []).filter(function (t) { return t.date >= r.first && t.date <= r.last; });
   }
 
-  function isLivingTx(t) { return !!(t && !t.cardSpend); }
+  function isLivingTx(t) { return !!(t && !t.cardSpend && !t.big); }
 
-  /* 只算生活费流水总额（不含订阅、不含储值卡刷卡消费），给历史对比用，避免递归 */
+  /* 只算生活费流水总额（不含订阅、不含储值卡刷卡、不含大额特别支出），给历史对比用，避免递归 */
   function rawTotal(state, ym) {
     var total = 0;
     txOfMonth(state.tx, ym).forEach(function (t) {
@@ -260,13 +260,6 @@
     var allTx = txOfMonth(state.tx, ym);
     var tx = allTx.filter(isLivingTx);
     var cardSpendTotal = 0, cardSpendCount = 0;
-    allTx.forEach(function (x) {
-      if (x.cardSpend) {
-        cardSpendTotal += Number(x.amount) || 0;
-        cardSpendCount += 1;
-      }
-    });
-
     var txTotal = 0, bigTotal = 0;
     var byGroupMap = {
       food: { key: 'food', name: '饮食', amount: 0, count: 0 },
@@ -275,8 +268,18 @@
     };
     var byNoteMap = {}, bigItems = [];
 
-    tx.forEach(function (x) {
+    allTx.forEach(function (x) {
       var amt = Number(x.amount) || 0;
+      if (x.cardSpend) {
+        cardSpendTotal += amt;
+        cardSpendCount += 1;
+        return;
+      }
+      if (x.big) {
+        bigTotal += amt;
+        bigItems.push(x);
+        return;
+      }
       txTotal += amt;
       var gk = groupOfTx(x);
       byGroupMap[gk].amount += amt;
@@ -286,10 +289,6 @@
       if (!byNoteMap[normKey]) byNoteMap[normKey] = { key: normKey, name: label, group: gk, amount: 0, count: 0 };
       byNoteMap[normKey].amount += amt;
       byNoteMap[normKey].count += 1;
-      if (x.big) {
-        bigTotal += amt;
-        bigItems.push(x);
-      }
     });
 
     /* 订阅独立统计，不再计入每月生活费总额 */
@@ -331,22 +330,13 @@
       return { key: it.key, name: it.name, group: it.group, amount: round2(it.amount), count: it.count };
     }).filter(function (n) { return n.amount > 0; }).sort(function (a, b) { return b.amount - a.amount; });
 
-    /* 异常判断（按生活费口径） */
+    /* 异常判断（按生活费口径，大额已单独剥离不计入生活费） */
     var anomalies = [];
     if (prevAvg >= 100 && total > prevAvg * 1.5 && total - prevAvg > 200) {
       anomalies.push({
         kind: 'up',
         title: '本月生活费比平时多 ' + deltaPct + '%',
-        text: '近 ' + hist.length + ' 个月平均 ¥' + money(prevAvg) + '，这个月 ¥' + money(total) +
-          (bigTotal > 0 ? '，其中大额特别支出 ¥' + money(bigTotal) + '。' : '。')
-      });
-    }
-    if (bigTotal > 0 && total > 0 && bigTotal / total >= 0.3) {
-      var topBig = bigItems[0];
-      anomalies.push({
-        kind: 'big',
-        title: '大额支出占了这个月生活费的 ' + Math.round(pct(bigTotal, total)) + '%',
-        text: '单笔最大是 ' + displayNote(topBig) + ' ¥' + money(topBig.amount) + '，其余日常花费 ¥' + money(txTotal - bigTotal) + '。'
+        text: '近 ' + hist.length + ' 个月平均 ¥' + money(prevAvg) + '，这个月 ¥' + money(total) + '。'
       });
     }
 
@@ -385,22 +375,15 @@
 
   function summaryText(s) {
     var out = [];
-    if (!s.total && !s.subTotal) {
+    if (!s.total && !s.bigTotal && !s.subTotal) {
       return s.label + '没有记录支出。';
     }
     if (s.total > 0) {
-      var dailyOnly = round2(s.txTotal - s.bigTotal);
-      var first = s.label + '生活费支出 ¥' + money(s.total) + '（不含订阅），日均 ¥' + money(s.daily) + '。';
-      var parts = [];
-      if (dailyOnly) parts.push('日常 ¥' + money(dailyOnly));
-      if (s.bigTotal) parts.push('大额特别支出 ¥' + money(s.bigTotal));
-      if (parts.length) first += '其中' + parts.join('、') + '。';
-      out.push(first);
+      out.push(s.label + '生活费支出 ¥' + money(s.total) + '（不含大额与订阅），日均 ¥' + money(s.daily) + '。');
 
       if (s.prevAvg > 0) {
         if (s.deltaPct > 10) {
-          out.push('比近 ' + s.prevCount + ' 个月的平均（¥' + money(s.prevAvg) + '）高 ' + s.deltaPct + '%，' +
-            (s.bigTotal > 0 ? '主要是大额支出拉高的。' : '这个月手松了点。'));
+          out.push('比近 ' + s.prevCount + ' 个月的平均（¥' + money(s.prevAvg) + '）高 ' + s.deltaPct + '%，这个月手松了点。');
         } else if (s.deltaPct < -10) {
           out.push('比近 ' + s.prevCount + ' 个月的平均（¥' + money(s.prevAvg) + '）低 ' + Math.abs(s.deltaPct) + '%，控制得不错。');
         } else {
@@ -427,16 +410,16 @@
         });
         out.push('花得最多的是' + cs.join('、') + '。');
       }
-
-      var bigs = s.bigItems || [];
-      if (bigs.length) {
-        var names = bigs.slice(0, 3).map(function (b) {
-          return displayNote(b) + ' ¥' + money(b.amount);
-        });
-        out.push('大额支出 ' + bigs.length + ' 笔：' + names.join('、') + (bigs.length > 3 ? ' 等' : '') + '。');
-      }
     } else {
-      out.push(s.label + '没有记录生活费支出。');
+      out.push(s.label + '没有记录日常生活费支出。');
+    }
+
+    var bigs = s.bigItems || [];
+    if (bigs.length) {
+      var names = bigs.slice(0, 3).map(function (b) {
+        return displayNote(b) + ' ¥' + money(b.amount);
+      });
+      out.push('另：大额特别支出 ' + bigs.length + ' 笔（不计入生活费），合计 ¥' + money(s.bigTotal) + '：' + names.join('、') + (bigs.length > 3 ? ' 等' : '') + '。');
     }
 
     if (s.subItems && s.subItems.length) {
@@ -583,7 +566,7 @@
       group: g,
       rechargeCardId: c.id,
       note: txNote,
-      big: a >= th,
+      big: false,
       at: Date.now()
     };
     if (!Array.isArray(state.tx)) state.tx = [];
@@ -841,7 +824,7 @@
         amount: topUp,
         group: (w.group === 'food' || w.group === 'life' || w.group === 'game') ? w.group : 'life',
         note: saved > 0 ? (w.name + '（补差）') : w.name,
-        big: topUp >= th,
+        big: false,
         at: Date.now()
       };
       if (!Array.isArray(state.tx)) state.tx = [];
@@ -1013,6 +996,69 @@
       }
     });
     return items;
+  }
+
+  /* 解析 AI 视觉模型返回的账单 JSON（容错处理 markdown 代码块，自动匹配储值卡与三大类） */
+  function parseVisionResult(rawText, opts) {
+    var o = opts || {};
+    var today = o.today || todayStr();
+    var bigThreshold = typeof o.bigThreshold === 'number' ? o.bigThreshold : 500;
+    var cards = Array.isArray(o.cards) ? o.cards : [];
+    var s = String(rawText || '').trim();
+    if (!s) return [];
+    // 去掉可能的 ```json ... ``` 包裹
+    var fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fence) s = fence[1].trim();
+    var parsed = null;
+    try {
+      parsed = JSON.parse(s);
+    } catch (e) {
+      var a1 = s.indexOf('{'), a2 = s.lastIndexOf('}');
+      var b1 = s.indexOf('['), b2 = s.lastIndexOf(']');
+      try {
+        if (a1 >= 0 && a2 > a1) parsed = JSON.parse(s.slice(a1, a2 + 1));
+        else if (b1 >= 0 && b2 > b1) parsed = JSON.parse(s.slice(b1, b2 + 1));
+      } catch (e2) { return []; }
+    }
+    var arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.items) ? parsed.items : (parsed && typeof parsed === 'object' && parsed.amount ? [parsed] : []));
+    var out = [];
+    arr.forEach(function (it) {
+      if (!it || typeof it !== 'object') return;
+      var rawAmt = String(it.amount == null ? '' : it.amount).trim().replace(/[¥￥元块,\s]/g, '');
+      var amt = round2(Number(rawAmt));
+      if (!isFinite(amt) || amt <= 0 || amt > 1000000) return;
+      var note = String(it.note || it.merchant || it.title || '').trim().slice(0, 40);
+      var dt = /^\d{4}-\d{2}-\d{2}$/.test(String(it.date || '').trim()) ? String(it.date).trim() : today;
+      var kind = (it.kind === 'recharge' || it.kind === 'card-spend') ? it.kind : 'tx';
+      var card = null;
+      if (it.cardName) {
+        var cm = matchCardInText(String(it.cardName), cards);
+        if (cm) card = cm.card;
+      }
+      if (!card && (kind === 'recharge' || kind === 'card-spend' || /校园卡|饭卡/.test(note))) {
+        var cm2 = matchCardInText(note, cards);
+        if (cm2) card = cm2.card;
+      }
+      if ((kind === 'recharge' || kind === 'card-spend') && !card) {
+        // 账本里还没建对应储值卡时，退回普通生活费账单
+        kind = 'tx';
+      }
+      var fallbackGroup = (card && card.defaultGroup) ? card.defaultGroup : 'life';
+      var g = (it.group === 'food' || it.group === 'life' || it.group === 'game')
+        ? it.group
+        : classifyGroup(note, fallbackGroup);
+      out.push({
+        kind: kind,
+        amount: amt,
+        note: note || (kind === 'recharge' && card ? (card.name + '充值') : groupOf(g).name),
+        group: g,
+        date: dt,
+        cardId: card ? card.id : '',
+        cardName: card ? card.name : '',
+        big: kind !== 'card-spend' && amt >= bigThreshold
+      });
+    });
+    return out;
   }
 
   /* 本月待扣订阅金额：只统计 ym 月份里扣款日尚未到来（> today）的订阅 */
@@ -1208,7 +1254,7 @@
     wishOf: wishOf, wishesSummary: wishesSummary, addWish: addWish,
     saveToWish: saveToWish, buyWish: buyWish,
     monthSurplus: monthSurplus, transferSurplusToWish: transferSurplusToWish, autoRolloverSurplus: autoRolloverSurplus,
-    guessCategory: guessCategory, parseQuickInput: parseQuickInput,
+    guessCategory: guessCategory, parseQuickInput: parseQuickInput, parseVisionResult: parseVisionResult,
     pendingSubs: pendingSubs, budgetStats: budgetStats,
     uid: uid, migrate: migrate, syncMerge: syncMerge, emptyState: emptyState
   };

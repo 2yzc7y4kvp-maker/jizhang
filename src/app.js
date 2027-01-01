@@ -5,13 +5,16 @@
   var J = window.JZ;
   var KEY = 'jz.v1';
   var SYNC_KEY = 'jz.sync.v1';
-  var VERSION = '1.2';
+  var AI_KEY = 'jz.ai.v1';
+  var VERSION = '1.3';
   var state = null;
   var storageOK = true;
   var demoMode = false;
   var syncCfg = null;
+  var aiCfg = null;
   var syncTimer = null;
   var syncing = false;
+  var scanning = false;
   var ui = {
     mode: 'tx',          // tx | sub
     subTab: 'subs',      // subs | cards
@@ -41,6 +44,7 @@
     home: '<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/>',
     sub: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/>',
     star: '<path d="M12 3.2l2.5 5.4 5.9.8-4.3 4.1 1 5.9L12 16.6l-5.1 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',
+    camera: '<path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.2-1.8a1.5 1.5 0 0 1 1.2-.7h3a1.5 1.5 0 0 1 1.2.7L15.9 6h1.6A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.2"/>',
     other: '<circle cx="6.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.5" cy="12" r="1.4" fill="currentColor" stroke="none"/>'
   };
 
@@ -339,6 +343,114 @@
     state.deletedIds[id] = Date.now();
   }
 
+  /* ================= 识图记账（AI 视觉，默认预设 DeepSeek） ================= */
+
+  function loadAiCfg() {
+    var def = { baseUrl: 'https://api.deepseek.com/chat/completions', model: 'deepseek-flash', apiKey: '' };
+    if (!storageOK) return def;
+    try {
+      var raw = localStorage.getItem(AI_KEY);
+      if (!raw) return def;
+      var o = JSON.parse(raw);
+      return Object.assign(def, o || {});
+    } catch (e) { return def; }
+  }
+
+  function saveAiCfg() {
+    if (!storageOK || !aiCfg) return;
+    try { localStorage.setItem(AI_KEY, JSON.stringify(aiCfg)); } catch (e) {}
+  }
+
+  function compressImageToDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error('读取图片失败')); };
+      reader.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('图片格式不支持')); };
+        img.onload = function () {
+          var maxSide = 1280;
+          var w = img.naturalWidth || img.width || 1;
+          var h = img.naturalHeight || img.height || 1;
+          var scale = Math.min(1, maxSide / Math.max(w, h));
+          var tw = Math.max(1, Math.round(w * scale));
+          var th = Math.max(1, Math.round(h * scale));
+          var canvas = document.createElement('canvas');
+          canvas.width = tw;
+          canvas.height = th;
+          var ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, tw, th);
+          ctx.drawImage(img, 0, 0, tw, th);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function recognizeBillImage(dataUrl) {
+    var cfg = aiCfg || loadAiCfg();
+    var key = String(cfg.apiKey || '').trim();
+    if (!key) return Promise.reject(new Error('请先在设置中填写 DeepSeek API Key'));
+    var url = String(cfg.baseUrl || 'https://api.deepseek.com/chat/completions').trim();
+    var model = String(cfg.model || 'deepseek-flash').trim();
+    var today = J.todayStr();
+    var cardNames = (state.cards || []).map(function (c) { return c.name; }).join('、');
+    var sysPrompt = '你是一个精准的中文记账识图助手。请从图片（消费小票、微信/支付宝付款截图、外卖订单、校园卡消费/充值记录等）中提取所有实际发生的消费或充值记录，只返回纯 JSON，不要任何多余解释。\n' +
+      '返回格式：{"items":[{"kind":"tx","amount":28.5,"note":"瑞幸咖啡","group":"food","date":"' + today + '","cardName":""}]}\n' +
+      '规则：\n' +
+      '1. amount 必须是最终实付金额（正数），忽略原价、满减前金额、优惠额、订单号和账户余额；\n' +
+      '2. group 只能是 "food"（饮食/外卖/奶茶/食堂/零食/水果）、"game"（游戏/Steam/氪金/点卡）、"life"（其余生活/交通/购物/日用/数码）；\n' +
+      '3. note 写简短明确的商户或消费内容（不超过16字，如「麦当劳」「食堂」「超市」）；\n' +
+      '4. date 格式 YYYY-MM-DD；图里看清具体日期就填对应日期，看不清年份按 ' + today.slice(0, 4) + ' 年补全，完全没日期就填 ' + today + '；\n' +
+      '5. 若图片是给用户已有储值卡（' + (cardNames || '无') + '）充值，kind 设为 "recharge" 且 cardName 填卡名；若是用已有储值卡刷卡消费，kind 设为 "card-spend" 且 cardName 填卡名；其余普通消费 kind 设为 "tx"；\n' +
+      '6. 一张账单列表截图若含多笔消费，按每笔拆成 items 数组中的多项；若图中无有效消费，返回 {"items":[]}。';
+
+    var body = {
+      model: model,
+      temperature: 0.1,
+      messages: [
+        { role: 'system', content: sysPrompt },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '请识别这张图片中的消费/充值记录，返回严格 JSON。' },
+            { type: 'image_url', image_url: { url: dataUrl } }
+          ]
+        }
+      ]
+    };
+
+    return fetch(url, {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + key,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (err) {
+          var msg = (err && err.error && err.error.message) || (err && err.message) || ('HTTP ' + res.status);
+          throw new Error(msg);
+        });
+      }
+      return res.json();
+    }).then(function (j) {
+      var content = j && j.choices && j.choices[0] && j.choices[0].message ? j.choices[0].message.content : '';
+      if (Array.isArray(content)) {
+        content = content.map(function (p) { return p && p.text ? p.text : ''; }).join('\n');
+      }
+      return J.parseVisionResult(content, {
+        today: today,
+        bigThreshold: state.settings.bigThreshold || 500,
+        cards: state.cards || []
+      });
+    });
+  }
+
   function autoSnapshot() {
     var cur = J.ymOf(J.todayStr());
     var months = J.monthsWithData(state, J.todayStr());
@@ -512,17 +624,20 @@
       groups[t.date].push(t);
     });
     var days = Object.keys(groups).sort().reverse();
-    // 当日合计区分生活费与储值卡刷卡（刷卡不计入生活费小计）
-    var dayLive = {}, dayCard = {};
+    // 当日合计区分生活费、大额与储值卡刷卡（大额与刷卡均不计入生活费小计）
+    var dayLive = {}, dayBig = {}, dayCard = {};
     tx.forEach(function (t) {
       if (t.cardSpend) dayCard[t.date] = (dayCard[t.date] || 0) + (Number(t.amount) || 0);
+      else if (t.big) dayBig[t.date] = (dayBig[t.date] || 0) + (Number(t.amount) || 0);
       else dayLive[t.date] = (dayLive[t.date] || 0) + (Number(t.amount) || 0);
     });
     function fmtDayHeadSum(d) {
-      var lv = J.round2(dayLive[d] || 0), cd = J.round2(dayCard[d] || 0);
-      if (lv > 0 && cd > 0) return '¥' + J.money(lv) + ' · 卡¥' + J.moneyShort(cd);
-      if (lv > 0) return '¥' + J.money(lv);
-      return '卡内 ¥' + J.money(cd);
+      var lv = J.round2(dayLive[d] || 0), bg = J.round2(dayBig[d] || 0), cd = J.round2(dayCard[d] || 0);
+      var parts = [];
+      if (lv > 0) parts.push('¥' + J.money(lv));
+      if (bg > 0) parts.push('大额¥' + J.moneyShort(bg));
+      if (cd > 0) parts.push('卡¥' + J.moneyShort(cd));
+      return parts.join(' · ') || '¥0.00';
     }
 
     var listHtml = days.length
@@ -574,6 +689,8 @@
         '<div class="quick-row">' +
           '<div class="quick-input-wrap">' +
             '<input id="quickInput" class="quick-input" type="text" placeholder="例如：晚饭 35 零食 12，自动拆单" autocomplete="off" enterkeyhint="done">' +
+            '<button type="button" class="quick-scan" id="quickScan" aria-label="识图记账" title="拍照或选图识账">' + iconSvg('camera') + '</button>' +
+            '<input type="file" id="scanFile" accept="image/*" style="display:none">' +
           '</div>' +
           '<button type="button" class="quick-go" id="quickGo" aria-label="记录">' +
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>' +
@@ -618,7 +735,8 @@
         if (x.kind === 'card-spend') {
           return '<span class="qtag g-recharge">刷卡</span>' + esc(x.cardName) + (x.note && x.note !== (x.cardName + '消费') ? ' · ' + esc(x.note) : '') + ' ¥' + J.moneyShort(x.amount) + '（记账单 · 不扣生活费）';
         }
-        return '<span class="qtag g-' + x.group + '">' + J.groupOf(x.group).name + '</span>' + esc(x.note) + ' ¥' + J.moneyShort(x.amount);
+        return '<span class="qtag g-' + x.group + '">' + J.groupOf(x.group).name + '</span>' + esc(x.note) + ' ¥' + J.moneyShort(x.amount) +
+          (x.big ? '（大额 · 不计生活费）' : '');
       }
       var sum = items.reduce(function (a, b) { return a + b.amount; }, 0);
       prev.innerHTML = items.length > 1
@@ -715,6 +833,49 @@
       if (e.key === 'Enter') { e.preventDefault(); submitQuick(); }
     });
     goBtn.addEventListener('click', submitQuick);
+
+    var scanBtn = $('#quickScan');
+    var scanFile = $('#scanFile');
+    if (scanBtn && scanFile) {
+      scanBtn.addEventListener('click', function () {
+        if (scanning) return;
+        var cfg = aiCfg || loadAiCfg();
+        if (!cfg.apiKey) {
+          openAiSheet(true);
+          return;
+        }
+        scanFile.click();
+      });
+      scanFile.addEventListener('change', function () {
+        var f = scanFile.files && scanFile.files[0];
+        scanFile.value = '';
+        if (!f) return;
+        scanning = true;
+        scanBtn.classList.add('busy');
+        if (prev) {
+          prev.textContent = '正在识图解析账单…';
+          prev.classList.remove('empty');
+        }
+        compressImageToDataUrl(f).then(function (dataUrl) {
+          return recognizeBillImage(dataUrl).then(function (items) {
+            return { items: items, dataUrl: dataUrl };
+          });
+        }).then(function (res) {
+          if (!res.items || !res.items.length) {
+            toast('没在图里识别出消费金额，可换清晰一点的截图试试');
+            return;
+          }
+          openScanResultSheet(res.items, res.dataUrl);
+        }).catch(function (err) {
+          var m = String((err && err.message) || err || '识别失败').slice(0, 80);
+          toast('识图失败：' + m);
+        }).finally(function () {
+          scanning = false;
+          scanBtn.classList.remove('busy');
+          refreshPreview();
+        });
+      });
+    }
   }
 
   /* ================= 记一笔（详细表单 #/add） ================= */
@@ -793,7 +954,7 @@
       '</div>' +
       cardPickHtml('', 'tx') +
       '<div class="switch-row">' +
-        '<div class="sw-text"><b>特别支出 / 大额</b><small>超过 ¥' + th + ' 自动勾上，月统计里单独列出</small></div>' +
+        '<div class="sw-text"><b>特别支出 / 大额</b><small>超过 ¥' + th + ' 自动勾上，单独记录、不计入生活费</small></div>' +
         '<button type="button" class="switch" id="txBig" aria-pressed="false"><i></i></button>' +
       '</div>' +
       '<button type="button" class="primary" id="txSave">记下这笔</button>';
@@ -837,13 +998,14 @@
     } else if (card) {
       cardTag = '<span class="row-cardtag">' + esc(card.name) + '</span>';
     }
-    return '<button type="button" class="row' + (t.cardSpend ? ' card-spend' : '') + '"' + (noAct ? '' : ' data-act="open-tx" data-id="' + esc(t.id) + '"') + '>' +
+    var rowCls = t.cardSpend ? ' card-spend' : (t.big ? ' non-living' : '');
+    return '<button type="button" class="row' + rowCls + '"' + (noAct ? '' : ' data-act="open-tx" data-id="' + esc(t.id) + '"') + '>' +
       '<span class="cat-ico g-' + gk + '">' + groupIcon(gk, label) + '</span>' +
       '<div class="row-main">' +
         '<span class="row-title">' + esc(label) + '</span>' +
         '<span class="row-cat g-' + gk + '">' + g.name + '</span>' +
         cardTag +
-        (t.big && !t.cardSpend ? '<span class="badge">大额</span>' : '') +
+        (t.big && !t.cardSpend ? '<span class="badge">大额 · 不计生活费</span>' : '') +
       '</div>' +
       '<span class="row-amt">¥' + J.money(t.amount) + '</span>' +
     '</button>';
@@ -1021,14 +1183,17 @@
         return '<button data-act="filter" data-filter="' + f.k + '" class="' + f.cls + (ui.filter === f.k ? ' on' : '') + '">' + f.n + '</button>';
       }).join('') + '</div>' +
       (days.length ? days.map(function (d) {
-        var liveSum = 0, cardSum = 0;
+        var liveSum = 0, bigSum = 0, cardSum = 0;
         groups[d].forEach(function (x) {
           if (x.cardSpend) cardSum += Number(x.amount) || 0;
+          else if (x.big) bigSum += Number(x.amount) || 0;
           else liveSum += Number(x.amount) || 0;
         });
-        var dsText = liveSum > 0 && cardSum > 0
-          ? ('¥' + J.money(liveSum) + ' · 卡¥' + J.moneyShort(cardSum))
-          : (liveSum > 0 ? ('¥' + J.money(liveSum)) : ('卡内 ¥' + J.money(cardSum)));
+        var dsParts = [];
+        if (liveSum > 0) dsParts.push('¥' + J.money(liveSum));
+        if (bigSum > 0) dsParts.push('大额¥' + J.moneyShort(bigSum));
+        if (cardSum > 0) dsParts.push('卡¥' + J.moneyShort(cardSum));
+        var dsText = dsParts.join(' · ') || '¥0.00';
         return '<div class="bill-group">' +
           '<div class="bill-dayhead"><div class="dl">' + shortDayHead(d) + '</div><span class="ds">' + dsText + '</span></div>' +
           groups[d].map(function (t) { return rowHtml(t, false); }).join('') +
@@ -1382,7 +1547,7 @@
 
     return '<div class="screen">' +
       '<div class="stat-hero">' +
-        '<div class="stat-hero-label">' + year + ' 年累计生活费（不含订阅）</div>' +
+        '<div class="stat-hero-label">' + year + ' 年累计生活费（不含大额与订阅）</div>' +
         '<div class="stat-hero-num">¥' + J.money(yearTotal) + '</div>' +
         '<div class="stat-hero-sub">共 ' + yearCount + ' 个月 · 月均 ¥' + J.money(yearAvg) + '</div>' +
       '</div>' +
@@ -1491,9 +1656,9 @@
         '<button type="button" class="head-act" data-act="copy-summary">复制</button>' +
       '</div>' +
       '<div class="big-total">' +
-        '<small>当月生活费支出（不含订阅）</small>' +
+        '<small>当月生活费支出（不含大额与订阅）</small>' +
         '<b>¥' + J.money(st.total) + '</b>' +
-        '<em>日均 ¥' + J.money(st.daily) + ' · ' + st.txCount + ' 笔流水' + deltaStr + '</em>' +
+        '<em>日均 ¥' + J.money(st.daily) + ' · ' + st.txCount + ' 笔生活费' + deltaStr + '</em>' +
       '</div>' +
       '<div class="section-block" style="padding-top:12px">' +
         '<h3>三大类分布 <span>饮食 / 生活 / 游戏</span></h3>' +
@@ -1501,7 +1666,7 @@
       '</div>' +
       anoms +
       (noteBars ? '<div class="section-block"><h3>支出排行 <span>按备注 · 前 6 项</span></h3>' + noteBars + '</div>' : '') +
-      (bigRows ? '<div class="section-block"><h3>大额 / 特别支出 <span>' + st.bigItems.length + ' 笔</span></h3>' + bigRows + '</div>' : '') +
+      (bigRows ? '<div class="section-block"><h3>大额 / 特别支出 <span>不计入生活费 · ' + st.bigItems.length + ' 笔 · ¥' + J.money(st.bigTotal) + '</span></h3>' + bigRows + '</div>' : '') +
       (subRows ? '<div class="section-block"><h3>订阅参考 <span>不计入生活费 · 月均摊 ¥' + J.money(st.subTotal) + '</span></h3>' + subRows + '</div>' : '') +
       '<div class="summary-box"><h3>月度总结</h3><p class="summary-text">' + esc(text) + '</p>' + savedNote +
         '<div class="btn-row">' +
@@ -1572,6 +1737,10 @@
         syncSub = '已启用 · ' + syncCfg.repo;
       }
     }
+    var aiReady = !!(aiCfg && aiCfg.apiKey);
+    var aiSub = aiReady
+      ? ('已配置 · ' + (aiCfg.model || 'deepseek-flash') + '（Key 仅存本机）')
+      : '拍照或选付款截图自动记账，默认预设 DeepSeek';
     return '<div class="screen">' +
       '<div class="set-group">' +
         '<h3>预算与偏好</h3>' +
@@ -1584,7 +1753,7 @@
           '<input type="number" id="setKfc" value="' + (state.settings.kfcPrice || 35) + '" step="1" min="1">' +
         '</div>' +
         '<div class="setrow">' +
-          '<div class="st"><b>大额阈值</b><small>单笔达到此金额自动标记为大额</small></div>' +
+          '<div class="st"><b>大额阈值</b><small>单笔达到此金额标记为大额，不计入生活费</small></div>' +
           '<input type="number" id="setBig" value="' + (state.settings.bigThreshold || 500) + '" step="100" min="0">' +
         '</div>' +
       '</div>' +
@@ -1596,6 +1765,13 @@
             (syncReady ? '<button class="act" data-act="sync-now">同步</button>' : '') +
             '<button class="act" data-act="open-sync">' + (syncReady ? '设置' : '配置') + '</button>' +
           '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="set-group">' +
+        '<h3>识图记账（AI 视觉）</h3>' +
+        '<div class="setrow">' +
+          '<div class="st"><b><span class="sync-dot' + (aiReady ? ' ok' : '') + '"></span>' + (aiReady ? '已开启识图记账' : '未配置 API Key') + '</b><small>' + esc(aiSub) + '</small></div>' +
+          '<button class="act" data-act="open-ai">' + (aiReady ? '设置' : '配置') + '</button>' +
         '</div>' +
       '</div>' +
       '<div class="set-group">' +
@@ -1635,7 +1811,7 @@
         J.displayNote(t),
         t.amount.toFixed(2),
         t.big && !t.cardSpend ? '是' : '',
-        t.cardSpend ? '否（储值卡刷卡）' : '是'
+        t.cardSpend ? '否（储值卡刷卡）' : (t.big ? '否（大额特别支出）' : '是')
       ]);
     });
     var csv = rows.map(function (r) {
@@ -1728,7 +1904,7 @@
         '<label class="fbox"><span>日期</span><input id="shDate" type="date" value="' + t.date + '"></label>' +
       '</div>' +
       (curCardId ? cardPickHtml(curCardId, 'shtx') : '') +
-      (t.cardSpend ? '' : '<div class="switch-row"><div class="sw-text"><b>特别支出 / 大额</b><small>在月统计里单独列出</small></div>' +
+      (t.cardSpend ? '' : '<div class="switch-row"><div class="sw-text"><b>特别支出 / 大额</b><small>单独记录，不计入生活费</small></div>' +
         '<button type="button" class="switch' + (t.big ? ' on' : '') + '" id="shBig"><i></i></button></div>') +
       '<button class="primary" id="shSave">保存修改</button>' +
       '<button class="primary warn sm" id="shDel">删掉这笔</button>'
@@ -2278,6 +2454,165 @@
     }
   }
 
+  function openAiSheet(fromScan) {
+    var cfg = aiCfg || loadAiCfg();
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>识图记账（AI 视觉）</h3>' +
+      '<p class="sub">' + (fromScan ? '首次识图请先填入 DeepSeek API Key，保存后再点相机图标即可拍照或选截图。' : '默认预设 DeepSeek 识图模型（deepseek-flash），也兼容任意 OpenAI 格式视觉接口。Key 仅存当前设备本地，绝不上传代码或云端。') + '</p>' +
+      '<div class="field"><div class="flabel">API Key</div><div class="fbox"><input id="aiKey" type="password" value="' + esc(cfg.apiKey || '') + '" placeholder="sk-..." autocomplete="off"></div></div>' +
+      '<div class="field-row">' +
+        '<label class="fbox"><span>视觉模型</span><input id="aiModel" value="' + esc(cfg.model || 'deepseek-flash') + '" placeholder="deepseek-flash" autocomplete="off"></label>' +
+        '<label class="fbox"><span>快速恢复默认</span><button type="button" id="aiResetDs" style="width:100%;text-align:left;font-size:13.5px;color:var(--accent);font-weight:600;height:22px">DeepSeek 识图</button></label>' +
+      '</div>' +
+      '<div class="field"><div class="flabel">接口地址（OpenAI 兼容 /chat/completions）</div><div class="fbox"><input id="aiUrl" value="' + esc(cfg.baseUrl || 'https://api.deepseek.com/chat/completions') + '" autocomplete="off"></div></div>' +
+      '<button class="primary" id="aiSave">保存配置</button>' +
+      (cfg.apiKey ? '<button class="primary warn sm" id="aiClear">清除本机 API Key</button>' : '')
+    );
+    $('#aiResetDs', mask).addEventListener('click', function () {
+      $('#aiUrl', mask).value = 'https://api.deepseek.com/chat/completions';
+      $('#aiModel', mask).value = 'deepseek-flash';
+      toast('已恢复 DeepSeek 识图默认参数');
+    });
+    $('#aiSave', mask).addEventListener('click', function () {
+      var key = ($('#aiKey', mask).value || '').trim();
+      var model = ($('#aiModel', mask).value || '').trim() || 'deepseek-flash';
+      var url = ($('#aiUrl', mask).value || '').trim() || 'https://api.deepseek.com/chat/completions';
+      aiCfg = { baseUrl: url, model: model, apiKey: key };
+      saveAiCfg();
+      closeMask();
+      toast(key ? '识图配置已保存' : '已保存（未填 Key）');
+      render();
+    });
+    var clr = $('#aiClear', mask);
+    if (clr) {
+      clr.addEventListener('click', function () {
+        aiCfg = Object.assign(cfg, { apiKey: '' });
+        saveAiCfg();
+        closeMask();
+        toast('已清除本机 API Key');
+        render();
+      });
+    }
+  }
+
+  function openScanResultSheet(items, previewDataUrl) {
+    var draft = items.map(function (x) {
+      return Object.assign({ checked: true }, x);
+    });
+    var listHtml = draft.map(function (it, i) {
+      var kindDesc = it.kind === 'recharge'
+        ? ('储值卡充值 · ' + esc(it.cardName) + '（计入生活费）')
+        : (it.kind === 'card-spend' ? ('储值卡刷卡 · ' + esc(it.cardName) + '（记账单 · 不扣生活费）') : '');
+      return '<div class="scan-item" data-idx="' + i + '">' +
+        '<div class="scan-top">' +
+          '<button type="button" class="scan-chk on" data-schk="' + i + '">✓</button>' +
+          '<input class="scan-note" data-snote="' + i + '" value="' + esc(it.note) + '" maxlength="40">' +
+          '<input class="scan-amt" data-samt="' + i + '" type="text" inputmode="decimal" value="' + it.amount.toFixed(2) + '">' +
+        '</div>' +
+        '<div class="scan-meta">' +
+          '<div class="scan-grps">' +
+            J.GROUPS.map(function (g) {
+              return '<button type="button" class="g-' + g.key + (it.group === g.key ? ' on' : '') + '" data-sgrp="' + i + '" data-gk="' + g.key + '">' + g.name + '</button>';
+            }).join('') +
+          '</div>' +
+          '<input class="scan-date" data-sdate="' + i + '" type="date" value="' + esc(it.date) + '">' +
+        '</div>' +
+        (kindDesc ? '<div class="scan-kind">' + kindDesc + '</div>' : '') +
+      '</div>';
+    }).join('');
+
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>识图结果确认</h3>' +
+      '<p class="sub">共识别出 ' + draft.length + ' 笔，核对或微调后一键入账</p>' +
+      (previewDataUrl ? '<img class="scan-thumb" src="' + previewDataUrl + '" alt="截图预览">' : '') +
+      '<div id="scanList">' + listHtml + '</div>' +
+      '<button class="primary" id="scanCommit">确认记账</button>'
+    );
+
+    function syncCommitBtn() {
+      var cnt = 0, sum = 0;
+      draft.forEach(function (d) {
+        if (!d.checked) return;
+        var a = parseAmount(d.amount);
+        if (a > 0) { cnt++; sum += a; }
+      });
+      var btn = $('#scanCommit', mask);
+      if (btn) btn.textContent = cnt ? ('确认记账（' + cnt + ' 笔 · ¥' + J.money(sum) + '）') : '请至少勾选 1 笔';
+    }
+    syncCommitBtn();
+
+    $$('[data-schk]', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var i = Number(b.getAttribute('data-schk'));
+        draft[i].checked = !draft[i].checked;
+        b.classList.toggle('on', draft[i].checked);
+        var row = $('[data-idx="' + i + '"]', mask);
+        if (row) row.classList.toggle('off', !draft[i].checked);
+        syncCommitBtn();
+      });
+    });
+    $$('[data-snote]', mask).forEach(function (inp) {
+      inp.addEventListener('input', function () {
+        draft[Number(inp.getAttribute('data-snote'))].note = inp.value;
+      });
+    });
+    $$('[data-samt]', mask).forEach(function (inp) {
+      inp.addEventListener('input', function () {
+        draft[Number(inp.getAttribute('data-samt'))].amount = parseAmount(inp.value);
+        syncCommitBtn();
+      });
+    });
+    $$('[data-sdate]', mask).forEach(function (inp) {
+      inp.addEventListener('change', function () {
+        draft[Number(inp.getAttribute('data-sdate'))].date = inp.value || J.todayStr();
+      });
+    });
+    $$('[data-sgrp]', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var i = Number(b.getAttribute('data-sgrp'));
+        var gk = b.getAttribute('data-gk');
+        draft[i].group = gk;
+        $$('[data-sgrp="' + i + '"]', mask).forEach(function (x) {
+          x.classList.toggle('on', x.getAttribute('data-gk') === gk);
+        });
+      });
+    });
+
+    $('#scanCommit', mask).addEventListener('click', function () {
+      var chosen = draft.filter(function (d) { return d.checked && parseAmount(d.amount) > 0; });
+      if (!chosen.length) { toast('请至少勾选 1 笔有效金额'); return; }
+      var th = state.settings.bigThreshold || 500;
+      var now = Date.now();
+      chosen.forEach(function (it, idx) {
+        var amt = parseAmount(it.amount);
+        var dt = /^\d{4}-\d{2}-\d{2}$/.test(it.date) ? it.date : J.todayStr();
+        var note = String(it.note || '').trim() || J.groupOf(it.group).name;
+        if (it.kind === 'recharge' && it.cardId) {
+          J.rechargeCard(state, it.cardId, amt, dt, note);
+        } else if (it.kind === 'card-spend' && it.cardId) {
+          J.spendCard(state, it.cardId, amt, dt, note, { group: it.group });
+        } else {
+          state.tx.push({
+            id: J.uid() + idx,
+            date: dt,
+            amount: amt,
+            group: it.group || 'life',
+            note: note,
+            big: amt >= th,
+            at: now + idx
+          });
+        }
+      });
+      ui.listYM = J.ymOf(chosen[0].date || J.todayStr());
+      save();
+      closeMask();
+      toast('识图入账成功 · 已记 ' + chosen.length + ' 笔');
+      render();
+    });
+  }
+
   /* ================= 事件 ================= */
 
   function bindScreen(root, r) {
@@ -2424,6 +2759,7 @@
     'go-add': function () { go('#/add'); },
     'copy-summary': function () {},
     'open-sync': openSyncSheet,
+    'open-ai': function () { openAiSheet(false); },
     'sync-now': function () { toast('正在同步…'); syncNow({ silent: false }); },
     'export-json': exportJSON,
     'export-csv': exportCSV,
@@ -2517,6 +2853,7 @@
     demoMode = q.get('demo') === '1';
     storageOK = testStorage();
     syncCfg = loadSyncCfg();
+    aiCfg = loadAiCfg();
     state = demoMode ? demoState() : loadState();
     autoSnapshot();
     autoRolloverBudget();

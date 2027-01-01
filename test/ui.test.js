@@ -120,6 +120,12 @@ async function main() {
   check('底栏 5 个 tab', await evaluate("document.querySelectorAll('.tab').length === 5"));
   check('第 5 个 tab 为设置', await evaluate("document.querySelectorAll('.tab')[4].textContent.trim() === '设置'"));
   check('快速记账提示语准确', await evaluate("document.querySelector('#quickInput').placeholder === '例如：晚饭 35 零食 12，自动拆单'"));
+  check('首页快速记账含识图相机按钮', await evaluate("!!document.querySelector('#quickScan')"));
+  await evaluate("(function(){document.querySelector('#quickScan').click();return 1})()");
+  await sleep(200);
+  check('未配 Key 点识图打开 DeepSeek 配置弹层', await evaluate("!!document.querySelector('#aiKey') && document.querySelector('#aiModel').value === 'deepseek-flash'"));
+  await evaluate("(function(){document.querySelector('#mask').click();return 1})()");
+  await sleep(150);
 
   const storeBefore = await evaluate("(function(){try{localStorage.setItem('__x','1');localStorage.removeItem('__x');return 'ok'}catch(e){return 'fail'}})()");
   check('file:// 下 localStorage 可用', storeBefore === 'ok', storeBefore);
@@ -198,6 +204,12 @@ async function main() {
   const afterSpend = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));var last=s.tx[s.tx.length-1];return {tx:s.tx.length,bal:s.cards[0].balance,cardSpend:!!last.cardSpend,note:last.note,spentText:document.querySelector('.budget-spent').textContent,hasTag:document.querySelector('.home-bills').textContent.includes('不计生活费')}})()");
   check('快捷刷卡记入账单、扣卡余额且不扣生活费', afterSpend.tx === txBeforeCard + 2 && afterSpend.bal === 285 && afterSpend.cardSpend && afterSpend.spentText === spentBeforeCardSpend && afterSpend.hasTag, JSON.stringify(afterSpend));
 
+  const spentBeforeBig = await evaluate("document.querySelector('.budget-spent').textContent");
+  await evaluate("(function(){var q=document.querySelector('#quickInput');q.value='耳机 899';q.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#quickGo').click();return 1})()");
+  await sleep(250);
+  const afterBig = await evaluate("(function(){return {spentText:document.querySelector('.budget-spent').textContent,hasBigTag:document.querySelector('.home-bills').textContent.includes('大额 · 不计生活费')}})()");
+  check('大额消费记入账单但不计入生活费', afterBig.spentText === spentBeforeBig && afterBig.hasBigTag, JSON.stringify(afterBig));
+
   await evaluate("(function(){location.hash='#/subs';return 1})()");
   await sleep(250);
   await evaluate("(function(){document.querySelector('[data-act=\"card-reconcile\"]').click();return 1})()");
@@ -205,7 +217,7 @@ async function main() {
   await evaluate("(function(){var i=document.querySelector('#recBal');i.value='250';i.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('#recSave').click();return 1})()");
   await sleep(250);
   const afterReconcile = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,bal:s.cards[0].balance,spends:s.cards[0].spends.length}})()");
-  check('校准余额只对平卡余额不重复计生活费', afterReconcile.bal === 250 && afterReconcile.tx === txBeforeCard + 2 && afterReconcile.spends === 1, JSON.stringify(afterReconcile));
+  check('校准余额只对平卡余额不重复计生活费', afterReconcile.bal === 250 && afterReconcile.tx === txBeforeCard + 3 && afterReconcile.spends === 1, JSON.stringify(afterReconcile));
 
   console.log('\n— 心愿单：许愿 / 攒一笔 / 首页快捷联动 / 已买下 —');
   await evaluate("(function(){document.querySelector('[data-subtab=\"wishes\"]').click();return 1})()");
@@ -263,7 +275,7 @@ async function main() {
   await cdp.send('Page.reload');
   await sleep(600);
   const afterReload = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,subs:s.subs.length,sums:Object.keys(s.summaries).length}})()");
-  check('刷新后流水还在', afterReload.tx === 6, JSON.stringify(afterReload));
+  check('刷新后流水还在', afterReload.tx === 7, JSON.stringify(afterReload));
   check('刷新后订阅还在', afterReload.subs === 1);
 
   console.log('\n— 设置：预算与 KFC 调整 —');
@@ -277,6 +289,11 @@ async function main() {
   await evaluate("(function(){document.querySelector('[data-act=\"open-sync\"]').click();return 1})()");
   await sleep(200);
   check('设置页打开云同步配置弹层', await evaluate("!!document.querySelector('#syRepo') && !!document.querySelector('#syTok')"));
+  await evaluate("(function(){document.querySelector('#mask').click();return 1})()");
+  await sleep(150);
+  await evaluate("(function(){document.querySelector('[data-act=\"open-ai\"]').click();return 1})()");
+  await sleep(200);
+  check('设置页打开识图记账配置弹层', await evaluate("!!document.querySelector('#aiKey') && !!document.querySelector('#aiUrl')"));
   await evaluate("(function(){document.querySelector('#mask').click();return 1})()");
   await sleep(150);
 

@@ -311,6 +311,8 @@ async function callTool(name, args) {
       dailyAvailable: bs.remaining > 0 ? bs.dailyAvailable : 0,
       daysLeft: bs.daysLeft,
       pendingSubscriptions: bs.pendingSub,
+      bigTotal: st.bigTotal,
+      bigCount: (st.bigItems || []).length,
       cardSpendTotal: st.cardSpendTotal,
       cardSpendCount: st.cardSpendCount,
       byGroup: st.byGroup,
@@ -338,6 +340,7 @@ async function callTool(name, args) {
       ym,
       count: list.length,
       livingTotal: J.round2(list.filter(J.isLivingTx).reduce((s, t) => s + (Number(t.amount) || 0), 0)),
+      bigTotal: J.round2(list.filter(t => t.big && !t.cardSpend).reduce((s, t) => s + (Number(t.amount) || 0), 0)),
       cardSpendTotal: J.round2(list.filter(t => t.cardSpend).reduce((s, t) => s + (Number(t.amount) || 0), 0)),
       items: list.map(t => ({
         id: t.id,
@@ -347,7 +350,7 @@ async function callTool(name, args) {
         groupName: J.groupOf(J.groupOfTx(t)).name,
         note: J.displayNote(t),
         cardSpend: !!t.cardSpend,
-        countsInLivingExpense: !t.cardSpend,
+        countsInLivingExpense: J.isLivingTx(t),
         cardName: t.cardId ? ((J.cardOf(state, t.cardId) || {}).name || '') : (t.rechargeCardId ? ((J.cardOf(state, t.rechargeCardId) || {}).name || '') : ''),
         big: !!t.big
       }))
@@ -392,7 +395,7 @@ async function callTool(name, args) {
           at: now + idx
         };
         state.tx.push(tx);
-        results.push({ kind: 'tx', txId: tx.id, group: tx.group, note: tx.note, amount: tx.amount, countsInLivingExpense: true });
+        results.push({ kind: 'tx', txId: tx.id, group: tx.group, note: tx.note, amount: tx.amount, big: !!tx.big, countsInLivingExpense: J.isLivingTx(tx) });
       }
     });
     await saveLedger(state, sha, `mcp quick_add: ${raw.slice(0, 40)}`);
@@ -419,7 +422,7 @@ async function callTool(name, args) {
     state.tx.push(tx);
     await saveLedger(state, sha, `mcp add_tx: ${note} ${amt}`);
     const bs = J.budgetStats(state, J.ymOf(dt));
-    return { ok: true, txId: tx.id, group, note, amount: amt, countsInLivingExpense: true, monthLivingSpent: bs.spent, monthRemaining: bs.remaining };
+    return { ok: true, txId: tx.id, group, note, amount: amt, big: !!tx.big, countsInLivingExpense: J.isLivingTx(tx), monthLivingSpent: bs.spent, monthRemaining: bs.remaining };
   }
 
   if (name === 'card_recharge') {
