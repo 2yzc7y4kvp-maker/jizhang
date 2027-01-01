@@ -2277,15 +2277,69 @@
     });
   }
 
+  function openWishRecordSheet(wishId, recId) {
+    var w = J.wishOf(state, wishId);
+    if (!w) return;
+    var rec = (w.records || []).filter(function (r) { return r.id === recId; })[0];
+    if (!rec) return;
+    var isNeg = Number(rec.amount) < 0;
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>修改攒钱记录</h3>' +
+      '<p class="sub">' + esc(w.name) + ' · 修改或删除会自动更新已攒总额</p>' +
+      '<div class="amount-box"><span class="cny">' + (isNeg ? '-¥' : '¥') + '</span>' +
+        '<input id="wrAmt" class="amount-input" type="text" inputmode="decimal" value="' + Math.abs(Number(rec.amount) || 0).toFixed(2) + '" autocomplete="off" maxlength="10"></div>' +
+      '<div class="field-row">' +
+        '<label class="fbox"><span>日期</span><input id="wrDate" type="date" value="' + esc(rec.date || J.todayStr()) + '"></label>' +
+        '<label class="fbox"><span>备注</span><input id="wrNote" maxlength="30" placeholder="攒一笔" value="' + esc(rec.note || '') + '"></label>' +
+      '</div>' +
+      '<button class="primary" id="wrSave">保存这条记录</button>' +
+      '<div class="btn-row">' +
+        '<button type="button" class="primary sm ghost" id="wrBack">返回心愿</button>' +
+        '<button type="button" class="primary sm warn" id="wrDel">删除这条记录</button>' +
+      '</div>'
+    );
+    $('#wrBack', mask).addEventListener('click', function () { openWishSheet(wishId); });
+    $('#wrSave', mask).addEventListener('click', function () {
+      var a = parseAmount($('#wrAmt', mask).value);
+      if (!a) { toast('金额必须大于 0'); $('#wrAmt', mask).focus(); return; }
+      var signed = isNeg ? -a : a;
+      var dt = $('#wrDate', mask).value || rec.date || J.todayStr();
+      var note = ($('#wrNote', mask).value || '').trim();
+      J.updateWishRecord(state, wishId, recId, { amount: signed, date: dt, note: note });
+      save();
+      toast('攒钱记录已更新');
+      render();
+      openWishSheet(wishId);
+    });
+    $('#wrDel', mask).addEventListener('click', function () {
+      if (!confirm('删除这条 ' + (isNeg ? '-¥' : '+¥') + J.money(Math.abs(rec.amount)) + ' 的记录？\n心愿已攒总额会自动同步扣回。')) return;
+      J.deleteWishRecord(state, wishId, recId);
+      save();
+      toast('记录已删除');
+      render();
+      openWishSheet(wishId);
+    });
+  }
+
   function openWishSheet(id) {
     var w = J.wishOf(state, id);
     if (!w) return;
-    var recs = (w.records || []).slice().reverse().slice(0, 5);
+    var recs = (w.records || []).slice().reverse();
     var recHtml = recs.length
-      ? '<div class="section-block" style="margin-top:16px"><h3>最近攒钱记录 <span>不计入生活费</span></h3>' +
+      ? '<div class="section-block" style="margin-top:16px"><h3>攒钱记录（共 ' + recs.length + ' 条）<span>点击可修改</span></h3>' +
+          '<div class="wish-rec-list">' +
           recs.map(function (r) {
-            return '<div class="minirow"><span class="n">' + esc(r.note || '攒一笔') + '</span><span class="d">' + r.date + '</span><span class="v">+¥' + J.money(r.amount) + '</span></div>';
+            var amt = Number(r.amount) || 0;
+            var neg = amt < 0;
+            return '<button type="button" class="minirow-btn" data-wrec="' + esc(r.id) + '">' +
+              '<span class="n">' + esc(r.note || '攒一笔') + '</span>' +
+              '<span class="d">' + esc(r.date || '') + '</span>' +
+              '<span class="v' + (neg ? ' neg' : '') + '">' + (neg ? '-¥' : '+¥') + J.money(Math.abs(amt)) + '</span>' +
+              '<span class="arr">›</span>' +
+            '</button>';
           }).join('') +
+          '</div>' +
         '</div>'
       : '';
     var topActs = w.boughtAt
@@ -2302,14 +2356,20 @@
       '<div class="field"><div class="flabel">心愿名称</div><div class="fbox"><input id="wdName" maxlength="30" value="' + esc(w.name) + '"></div></div>' +
       '<div class="field-row">' +
         '<label class="fbox"><span>目标价格</span><input id="wdTarget" type="text" inputmode="decimal" value="' + w.target.toFixed(2) + '"></label>' +
-        '<label class="fbox"><span>备注</span><input id="wdNote" maxlength="30" value="' + esc(w.note || '') + '"></label>' +
+        '<label class="fbox"><span>已攒金额</span><input id="wdSaved" type="text" inputmode="decimal" value="' + (Number(w.saved) || 0).toFixed(2) + '"></label>' +
       '</div>' +
+      '<div class="field"><div class="flabel">备注</div><div class="fbox"><input id="wdNote" maxlength="30" placeholder="型号 / 颜色（选填）" value="' + esc(w.note || '') + '"></div></div>' +
       '<div class="field"><div class="flabel">所属大类</div><div class="groups-pick">' + groupsHtml(w.group, 'wd') + '</div></div>' +
       recHtml +
       '<button class="primary" id="wdSave">保存修改</button>' +
       '<button class="primary warn sm" id="wdDel">删除这个心愿</button>'
     );
     wireChoices(mask);
+    $$('[data-wrec]', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        openWishRecordSheet(id, b.getAttribute('data-wrec'));
+      });
+    });
     var sb = $('#wdSaveBtn', mask);
     if (sb) sb.addEventListener('click', function () { openWishSaveSheet(id); });
     var bb = $('#wdBuyBtn', mask);
@@ -2318,6 +2378,7 @@
     if (rb) rb.addEventListener('click', function () {
       w.boughtAt = null;
       w.boughtTxId = null;
+      w.updatedAt = Date.now();
       save();
       closeMask();
       toast('已放回心愿单');
@@ -2328,10 +2389,26 @@
       var target = parseAmount($('#wdTarget', mask).value);
       if (!name) { toast('名称不能为空'); return; }
       if (!target) { toast('目标价格不能为空'); return; }
+      var rawSaved = String($('#wdSaved', mask).value || '').replace(/[^\d.]/g, '');
+      var newSaved = rawSaved ? J.round2(Number(rawSaved) || 0) : 0;
+      if (!isFinite(newSaved) || newSaved < 0) newSaved = 0;
+      var diffSaved = J.round2(newSaved - (Number(w.saved) || 0));
+      if (diffSaved !== 0) {
+        if (!Array.isArray(w.records)) w.records = [];
+        w.records.push({
+          id: J.uid(),
+          date: J.todayStr(),
+          amount: diffSaved,
+          note: '手动调整已攒金额',
+          at: Date.now()
+        });
+        w.saved = newSaved;
+      }
       w.name = name;
       w.target = target;
       w.note = ($('#wdNote', mask).value || '').trim();
       w.group = getChoice(mask, 'wd', 'group') || w.group;
+      w.updatedAt = Date.now();
       save();
       closeMask();
       toast('心愿已更新');

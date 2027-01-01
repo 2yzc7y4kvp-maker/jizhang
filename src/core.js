@@ -769,7 +769,54 @@
     if (!state.budgetTransfers || typeof state.budgetTransfers !== 'object') state.budgetTransfers = {};
     state.budgetTransfers[ym] = round2((Number(state.budgetTransfers[ym]) || 0) + amt);
     var res = saveToWish(state, w.id, amt, o.date || todayStr(), o.note || (ymLabel(ym) + ' 剩余生活费转入'));
+    if (res && res.record) res.record.surplusYM = ym;
     return { ok: true, amount: amt, wish: w, record: res ? res.record : null };
+  }
+
+  /* 修改单条心愿攒钱记录（自动同步心愿已攒总额及关联月度结余转入额） */
+  function updateWishRecord(state, wishId, recId, patch) {
+    var w = wishOf(state, wishId);
+    if (!w || !Array.isArray(w.records)) return null;
+    var p = patch || {};
+    var rec = null;
+    for (var i = 0; i < w.records.length; i++) {
+      if (w.records[i].id === recId) { rec = w.records[i]; break; }
+    }
+    if (!rec) return null;
+    var oldAmt = round2(Number(rec.amount) || 0);
+    var newAmt = p.amount != null ? round2(Number(p.amount)) : oldAmt;
+    if (!isFinite(newAmt) || newAmt === 0) return null;
+    var delta = round2(newAmt - oldAmt);
+    rec.amount = newAmt;
+    if (p.date && /^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) rec.date = String(p.date);
+    if (p.note != null) rec.note = String(p.note).trim() || (newAmt >= 0 ? '攒一笔' : '手动调整');
+    rec.updatedAt = Date.now();
+    w.saved = round2(Math.max(0, (Number(w.saved) || 0) + delta));
+    if (rec.surplusYM && state.budgetTransfers && state.budgetTransfers[rec.surplusYM] != null) {
+      state.budgetTransfers[rec.surplusYM] = round2(Math.max(0, (Number(state.budgetTransfers[rec.surplusYM]) || 0) + delta));
+    }
+    w.updatedAt = Date.now();
+    return { wish: w, record: rec, delta: delta };
+  }
+
+  /* 删除单条心愿攒钱记录（自动扣回已攒总额及关联月度结余转入额） */
+  function deleteWishRecord(state, wishId, recId) {
+    var w = wishOf(state, wishId);
+    if (!w || !Array.isArray(w.records)) return null;
+    var idx = -1;
+    for (var i = 0; i < w.records.length; i++) {
+      if (w.records[i].id === recId) { idx = i; break; }
+    }
+    if (idx < 0) return null;
+    var rec = w.records[idx];
+    var oldAmt = round2(Number(rec.amount) || 0);
+    w.records.splice(idx, 1);
+    w.saved = round2(Math.max(0, (Number(w.saved) || 0) - oldAmt));
+    if (rec.surplusYM && state.budgetTransfers && state.budgetTransfers[rec.surplusYM] != null) {
+      state.budgetTransfers[rec.surplusYM] = round2(Math.max(0, (Number(state.budgetTransfers[rec.surplusYM]) || 0) - oldAmt));
+    }
+    w.updatedAt = Date.now();
+    return { wish: w, deleted: rec };
   }
 
   /* 跨月自动把上月未用完的生活费结转进首个进行中的心愿（超额不扣） */
@@ -1169,7 +1216,10 @@
         saved: Math.max(0, round2(Number(w.saved) || 0)),
         group: (w.group === 'food' || w.group === 'life' || w.group === 'game') ? w.group : 'life',
         note: String(w.note || '').trim(),
-        records: Array.isArray(w.records) ? w.records : [],
+        records: Array.isArray(w.records) ? w.records.map(function (r) {
+          if (!r || typeof r !== 'object') return null;
+          return Object.assign({ id: uid(), date: todayStr(), amount: 0, note: '攒一笔', at: Date.now() }, r);
+        }).filter(Boolean) : [],
         boughtAt: w.boughtAt || null,
         boughtPrice: w.boughtPrice != null ? round2(Number(w.boughtPrice) || 0) : null,
         topUpAmount: w.topUpAmount != null ? round2(Number(w.topUpAmount) || 0) : 0,
@@ -1276,7 +1326,7 @@
     adjustCardForTx: adjustCardForTx, adjustCardForRechargeTx: adjustCardForRechargeTx,
     rechargeCard: rechargeCard, spendCard: spendCard, reconcileCard: reconcileCard,
     wishOf: wishOf, wishesSummary: wishesSummary, addWish: addWish,
-    saveToWish: saveToWish, buyWish: buyWish,
+    saveToWish: saveToWish, updateWishRecord: updateWishRecord, deleteWishRecord: deleteWishRecord, buyWish: buyWish,
     monthSurplus: monthSurplus, transferSurplusToWish: transferSurplusToWish, autoRolloverSurplus: autoRolloverSurplus,
     guessCategory: guessCategory, parseQuickInput: parseQuickInput, visionSysPrompt: visionSysPrompt, parseVisionResult: parseVisionResult,
     pendingSubs: pendingSubs, budgetStats: budgetStats,

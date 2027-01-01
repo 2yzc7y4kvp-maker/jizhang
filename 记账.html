@@ -918,6 +918,19 @@ input[type="date"] { min-width: 0; }
 .minirow .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .minirow .d { color: var(--muted); font-size: 11.5px; flex: none; }
 .minirow .v { font-variant-numeric: tabular-nums; font-weight: 600; flex: none; }
+.minirow-btn {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
+  padding: 9px 2px; border-bottom: 1px solid var(--line2); font-size: 13.5px;
+  transition: opacity .12s;
+}
+.minirow-btn:last-child { border-bottom: 0; padding-bottom: 2px; }
+.minirow-btn:active { opacity: .65; }
+.minirow-btn .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.minirow-btn .d { color: var(--muted); font-size: 11.5px; flex: none; }
+.minirow-btn .v { font-variant-numeric: tabular-nums; font-weight: 600; flex: none; color: var(--accent); }
+.minirow-btn .v.neg { color: var(--muted); }
+.minirow-btn .arr { color: var(--muted); font-size: 14px; flex: none; margin-left: 2px; }
+.wish-rec-list { max-height: 220px; overflow-y: auto; }
 
 .anom {
   background: var(--warn-soft); border-radius: 12px; padding: 10px 13px; margin-bottom: 10px;
@@ -1835,7 +1848,54 @@ input[type="date"] { min-width: 0; }
     if (!state.budgetTransfers || typeof state.budgetTransfers !== 'object') state.budgetTransfers = {};
     state.budgetTransfers[ym] = round2((Number(state.budgetTransfers[ym]) || 0) + amt);
     var res = saveToWish(state, w.id, amt, o.date || todayStr(), o.note || (ymLabel(ym) + ' 剩余生活费转入'));
+    if (res && res.record) res.record.surplusYM = ym;
     return { ok: true, amount: amt, wish: w, record: res ? res.record : null };
+  }
+
+  /* 修改单条心愿攒钱记录（自动同步心愿已攒总额及关联月度结余转入额） */
+  function updateWishRecord(state, wishId, recId, patch) {
+    var w = wishOf(state, wishId);
+    if (!w || !Array.isArray(w.records)) return null;
+    var p = patch || {};
+    var rec = null;
+    for (var i = 0; i < w.records.length; i++) {
+      if (w.records[i].id === recId) { rec = w.records[i]; break; }
+    }
+    if (!rec) return null;
+    var oldAmt = round2(Number(rec.amount) || 0);
+    var newAmt = p.amount != null ? round2(Number(p.amount)) : oldAmt;
+    if (!isFinite(newAmt) || newAmt === 0) return null;
+    var delta = round2(newAmt - oldAmt);
+    rec.amount = newAmt;
+    if (p.date && /^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) rec.date = String(p.date);
+    if (p.note != null) rec.note = String(p.note).trim() || (newAmt >= 0 ? '攒一笔' : '手动调整');
+    rec.updatedAt = Date.now();
+    w.saved = round2(Math.max(0, (Number(w.saved) || 0) + delta));
+    if (rec.surplusYM && state.budgetTransfers && state.budgetTransfers[rec.surplusYM] != null) {
+      state.budgetTransfers[rec.surplusYM] = round2(Math.max(0, (Number(state.budgetTransfers[rec.surplusYM]) || 0) + delta));
+    }
+    w.updatedAt = Date.now();
+    return { wish: w, record: rec, delta: delta };
+  }
+
+  /* 删除单条心愿攒钱记录（自动扣回已攒总额及关联月度结余转入额） */
+  function deleteWishRecord(state, wishId, recId) {
+    var w = wishOf(state, wishId);
+    if (!w || !Array.isArray(w.records)) return null;
+    var idx = -1;
+    for (var i = 0; i < w.records.length; i++) {
+      if (w.records[i].id === recId) { idx = i; break; }
+    }
+    if (idx < 0) return null;
+    var rec = w.records[idx];
+    var oldAmt = round2(Number(rec.amount) || 0);
+    w.records.splice(idx, 1);
+    w.saved = round2(Math.max(0, (Number(w.saved) || 0) - oldAmt));
+    if (rec.surplusYM && state.budgetTransfers && state.budgetTransfers[rec.surplusYM] != null) {
+      state.budgetTransfers[rec.surplusYM] = round2(Math.max(0, (Number(state.budgetTransfers[rec.surplusYM]) || 0) - oldAmt));
+    }
+    w.updatedAt = Date.now();
+    return { wish: w, deleted: rec };
   }
 
   /* 跨月自动把上月未用完的生活费结转进首个进行中的心愿（超额不扣） */
@@ -2235,7 +2295,10 @@ input[type="date"] { min-width: 0; }
         saved: Math.max(0, round2(Number(w.saved) || 0)),
         group: (w.group === 'food' || w.group === 'life' || w.group === 'game') ? w.group : 'life',
         note: String(w.note || '').trim(),
-        records: Array.isArray(w.records) ? w.records : [],
+        records: Array.isArray(w.records) ? w.records.map(function (r) {
+          if (!r || typeof r !== 'object') return null;
+          return Object.assign({ id: uid(), date: todayStr(), amount: 0, note: '攒一笔', at: Date.now() }, r);
+        }).filter(Boolean) : [],
         boughtAt: w.boughtAt || null,
         boughtPrice: w.boughtPrice != null ? round2(Number(w.boughtPrice) || 0) : null,
         topUpAmount: w.topUpAmount != null ? round2(Number(w.topUpAmount) || 0) : 0,
@@ -2342,7 +2405,7 @@ input[type="date"] { min-width: 0; }
     adjustCardForTx: adjustCardForTx, adjustCardForRechargeTx: adjustCardForRechargeTx,
     rechargeCard: rechargeCard, spendCard: spendCard, reconcileCard: reconcileCard,
     wishOf: wishOf, wishesSummary: wishesSummary, addWish: addWish,
-    saveToWish: saveToWish, buyWish: buyWish,
+    saveToWish: saveToWish, updateWishRecord: updateWishRecord, deleteWishRecord: deleteWishRecord, buyWish: buyWish,
     monthSurplus: monthSurplus, transferSurplusToWish: transferSurplusToWish, autoRolloverSurplus: autoRolloverSurplus,
     guessCategory: guessCategory, parseQuickInput: parseQuickInput, visionSysPrompt: visionSysPrompt, parseVisionResult: parseVisionResult,
     pendingSubs: pendingSubs, budgetStats: budgetStats,
@@ -4631,15 +4694,69 @@ input[type="date"] { min-width: 0; }
     });
   }
 
+  function openWishRecordSheet(wishId, recId) {
+    var w = J.wishOf(state, wishId);
+    if (!w) return;
+    var rec = (w.records || []).filter(function (r) { return r.id === recId; })[0];
+    if (!rec) return;
+    var isNeg = Number(rec.amount) < 0;
+    var mask = openMask(
+      '<div class="handle"></div>' +
+      '<h3>修改攒钱记录</h3>' +
+      '<p class="sub">' + esc(w.name) + ' · 修改或删除会自动更新已攒总额</p>' +
+      '<div class="amount-box"><span class="cny">' + (isNeg ? '-¥' : '¥') + '</span>' +
+        '<input id="wrAmt" class="amount-input" type="text" inputmode="decimal" value="' + Math.abs(Number(rec.amount) || 0).toFixed(2) + '" autocomplete="off" maxlength="10"></div>' +
+      '<div class="field-row">' +
+        '<label class="fbox"><span>日期</span><input id="wrDate" type="date" value="' + esc(rec.date || J.todayStr()) + '"></label>' +
+        '<label class="fbox"><span>备注</span><input id="wrNote" maxlength="30" placeholder="攒一笔" value="' + esc(rec.note || '') + '"></label>' +
+      '</div>' +
+      '<button class="primary" id="wrSave">保存这条记录</button>' +
+      '<div class="btn-row">' +
+        '<button type="button" class="primary sm ghost" id="wrBack">返回心愿</button>' +
+        '<button type="button" class="primary sm warn" id="wrDel">删除这条记录</button>' +
+      '</div>'
+    );
+    $('#wrBack', mask).addEventListener('click', function () { openWishSheet(wishId); });
+    $('#wrSave', mask).addEventListener('click', function () {
+      var a = parseAmount($('#wrAmt', mask).value);
+      if (!a) { toast('金额必须大于 0'); $('#wrAmt', mask).focus(); return; }
+      var signed = isNeg ? -a : a;
+      var dt = $('#wrDate', mask).value || rec.date || J.todayStr();
+      var note = ($('#wrNote', mask).value || '').trim();
+      J.updateWishRecord(state, wishId, recId, { amount: signed, date: dt, note: note });
+      save();
+      toast('攒钱记录已更新');
+      render();
+      openWishSheet(wishId);
+    });
+    $('#wrDel', mask).addEventListener('click', function () {
+      if (!confirm('删除这条 ' + (isNeg ? '-¥' : '+¥') + J.money(Math.abs(rec.amount)) + ' 的记录？\n心愿已攒总额会自动同步扣回。')) return;
+      J.deleteWishRecord(state, wishId, recId);
+      save();
+      toast('记录已删除');
+      render();
+      openWishSheet(wishId);
+    });
+  }
+
   function openWishSheet(id) {
     var w = J.wishOf(state, id);
     if (!w) return;
-    var recs = (w.records || []).slice().reverse().slice(0, 5);
+    var recs = (w.records || []).slice().reverse();
     var recHtml = recs.length
-      ? '<div class="section-block" style="margin-top:16px"><h3>最近攒钱记录 <span>不计入生活费</span></h3>' +
+      ? '<div class="section-block" style="margin-top:16px"><h3>攒钱记录（共 ' + recs.length + ' 条）<span>点击可修改</span></h3>' +
+          '<div class="wish-rec-list">' +
           recs.map(function (r) {
-            return '<div class="minirow"><span class="n">' + esc(r.note || '攒一笔') + '</span><span class="d">' + r.date + '</span><span class="v">+¥' + J.money(r.amount) + '</span></div>';
+            var amt = Number(r.amount) || 0;
+            var neg = amt < 0;
+            return '<button type="button" class="minirow-btn" data-wrec="' + esc(r.id) + '">' +
+              '<span class="n">' + esc(r.note || '攒一笔') + '</span>' +
+              '<span class="d">' + esc(r.date || '') + '</span>' +
+              '<span class="v' + (neg ? ' neg' : '') + '">' + (neg ? '-¥' : '+¥') + J.money(Math.abs(amt)) + '</span>' +
+              '<span class="arr">›</span>' +
+            '</button>';
           }).join('') +
+          '</div>' +
         '</div>'
       : '';
     var topActs = w.boughtAt
@@ -4656,14 +4773,20 @@ input[type="date"] { min-width: 0; }
       '<div class="field"><div class="flabel">心愿名称</div><div class="fbox"><input id="wdName" maxlength="30" value="' + esc(w.name) + '"></div></div>' +
       '<div class="field-row">' +
         '<label class="fbox"><span>目标价格</span><input id="wdTarget" type="text" inputmode="decimal" value="' + w.target.toFixed(2) + '"></label>' +
-        '<label class="fbox"><span>备注</span><input id="wdNote" maxlength="30" value="' + esc(w.note || '') + '"></label>' +
+        '<label class="fbox"><span>已攒金额</span><input id="wdSaved" type="text" inputmode="decimal" value="' + (Number(w.saved) || 0).toFixed(2) + '"></label>' +
       '</div>' +
+      '<div class="field"><div class="flabel">备注</div><div class="fbox"><input id="wdNote" maxlength="30" placeholder="型号 / 颜色（选填）" value="' + esc(w.note || '') + '"></div></div>' +
       '<div class="field"><div class="flabel">所属大类</div><div class="groups-pick">' + groupsHtml(w.group, 'wd') + '</div></div>' +
       recHtml +
       '<button class="primary" id="wdSave">保存修改</button>' +
       '<button class="primary warn sm" id="wdDel">删除这个心愿</button>'
     );
     wireChoices(mask);
+    $$('[data-wrec]', mask).forEach(function (b) {
+      b.addEventListener('click', function () {
+        openWishRecordSheet(id, b.getAttribute('data-wrec'));
+      });
+    });
     var sb = $('#wdSaveBtn', mask);
     if (sb) sb.addEventListener('click', function () { openWishSaveSheet(id); });
     var bb = $('#wdBuyBtn', mask);
@@ -4672,6 +4795,7 @@ input[type="date"] { min-width: 0; }
     if (rb) rb.addEventListener('click', function () {
       w.boughtAt = null;
       w.boughtTxId = null;
+      w.updatedAt = Date.now();
       save();
       closeMask();
       toast('已放回心愿单');
@@ -4682,10 +4806,26 @@ input[type="date"] { min-width: 0; }
       var target = parseAmount($('#wdTarget', mask).value);
       if (!name) { toast('名称不能为空'); return; }
       if (!target) { toast('目标价格不能为空'); return; }
+      var rawSaved = String($('#wdSaved', mask).value || '').replace(/[^\d.]/g, '');
+      var newSaved = rawSaved ? J.round2(Number(rawSaved) || 0) : 0;
+      if (!isFinite(newSaved) || newSaved < 0) newSaved = 0;
+      var diffSaved = J.round2(newSaved - (Number(w.saved) || 0));
+      if (diffSaved !== 0) {
+        if (!Array.isArray(w.records)) w.records = [];
+        w.records.push({
+          id: J.uid(),
+          date: J.todayStr(),
+          amount: diffSaved,
+          note: '手动调整已攒金额',
+          at: Date.now()
+        });
+        w.saved = newSaved;
+      }
       w.name = name;
       w.target = target;
       w.note = ($('#wdNote', mask).value || '').trim();
       w.group = getChoice(mask, 'wd', 'group') || w.group;
+      w.updatedAt = Date.now();
       save();
       closeMask();
       toast('心愿已更新');

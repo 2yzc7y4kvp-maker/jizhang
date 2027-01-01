@@ -238,6 +238,18 @@ async function main() {
   const wAfterSave = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));return {tx:s.tx.length,saved:s.wishes[0].saved}})()");
   check('心愿攒一笔增加进度且不计生活费', wAfterSave.tx === txBeforeWish && wAfterSave.saved === 1500, JSON.stringify(wAfterSave));
 
+  // 点开心愿详情，点击单条攒钱记录修改金额，再测试直接修改已攒金额
+  await evaluate("(function(){document.querySelector('.wish-main').click();return 1})()");
+  await sleep(200);
+  await evaluate("(function(){document.querySelector('[data-wrec]').click();return 1})()");
+  await sleep(200);
+  await evaluate("(function(){document.querySelector('#wrAmt').value='600';document.querySelector('#wrNote').value='修改后攒钱';document.querySelector('#wrSave').click();return 1})()");
+  await sleep(250);
+  const wAfterRecEdit = await evaluate("(function(){var s=JSON.parse(localStorage.getItem('jz.v1'));var recs=s.wishes[0].records;return {saved:s.wishes[0].saved,note:recs[recs.length-1].note,amt:recs[recs.length-1].amount}})()");
+  check('心愿攒钱记录可点击修改并同步更新已攒总额', wAfterRecEdit.saved === 1600 && wAfterRecEdit.amt === 600 && wAfterRecEdit.note === '修改后攒钱', JSON.stringify(wAfterRecEdit));
+  await evaluate("(function(){document.querySelector('#mask').click();return 1})()");
+  await sleep(150);
+
   // 当月未用完生活费一键存入心愿单
   check('心愿单显示当月剩余生活费一键存入条', await evaluate("!!document.querySelector('[data-act=\"wish-deposit-surplus\"]')"));
   await evaluate("(function(){document.querySelector('[data-act=\"wish-deposit-surplus\"]').click();return 1})()");
@@ -373,6 +385,11 @@ async function main() {
   await evaluate("(function(){document.querySelector('[data-subtab=\"wishes\"]').click();return 1})()");
   await sleep(250);
   await shot('wishes-dark');
+  await evaluate("(function(){document.querySelector('.wish-main').click();return 1})()");
+  await sleep(250);
+  await shot('wish-sheet-dark');
+  await evaluate("(function(){document.querySelector('#mask').click();return 1})()");
+  await sleep(150);
   await nav(APP + '?demo=1#/summary');
   await sleep(250);
   await shot('summary-dark', true);

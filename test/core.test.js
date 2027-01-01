@@ -293,6 +293,12 @@ const curDep = J.transferSurplusToWish(rState, '2026-12', 'rw1', { today: '2026-
 eq('当月剩余 600 手动存入心愿单', curDep.ok && curDep.amount === 600 && rState.wishes[0].saved === 1800, true);
 eq('当月存入后剩余可转为 0', J.monthSurplus(rState, '2026-12', '2026-12-23'), 0);
 
+const updRec = J.updateWishRecord(rState, 'rw1', curDep.record.id, { amount: 400, date: '2026-12-22', note: '改成400' });
+eq('修改心愿攒钱记录同步更新已攒总额与结余', updRec && rState.wishes[0].saved === 1600 && curDep.record.note === '改成400' && J.monthSurplus(rState, '2026-12', '2026-12-23') === 200, true);
+
+const delRec = J.deleteWishRecord(rState, 'rw1', curDep.record.id);
+eq('删除心愿攒钱记录同步扣回已攒总额并恢复可转结余', delRec && rState.wishes[0].saved === 1200 && J.monthSurplus(rState, '2026-12', '2026-12-23') === 600, true);
+
 /* ---------- 储值卡大额充值仍计入生活费 & 识图 JSON 解析 ---------- */
 const bigRecState = J.migrate({ cards: [{ id: 'cb1', name: '校园卡', balance: 0, defaultGroup: 'food', recharges: [], spends: [] }] });
 J.rechargeCard(bigRecState, 'cb1', 600, '2026-12-23', '学期充值');
