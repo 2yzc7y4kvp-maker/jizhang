@@ -2356,9 +2356,8 @@
       '<div class="field"><div class="flabel">心愿名称</div><div class="fbox"><input id="wdName" maxlength="30" value="' + esc(w.name) + '"></div></div>' +
       '<div class="field-row">' +
         '<label class="fbox"><span>目标价格</span><input id="wdTarget" type="text" inputmode="decimal" value="' + w.target.toFixed(2) + '"></label>' +
-        '<label class="fbox"><span>已攒金额</span><input id="wdSaved" type="text" inputmode="decimal" value="' + (Number(w.saved) || 0).toFixed(2) + '"></label>' +
+        '<label class="fbox"><span>备注</span><input id="wdNote" maxlength="30" placeholder="型号 / 颜色（选填）" value="' + esc(w.note || '') + '"></label>' +
       '</div>' +
-      '<div class="field"><div class="flabel">备注</div><div class="fbox"><input id="wdNote" maxlength="30" placeholder="型号 / 颜色（选填）" value="' + esc(w.note || '') + '"></div></div>' +
       '<div class="field"><div class="flabel">所属大类</div><div class="groups-pick">' + groupsHtml(w.group, 'wd') + '</div></div>' +
       recHtml +
       '<button class="primary" id="wdSave">保存修改</button>' +
@@ -2389,21 +2388,6 @@
       var target = parseAmount($('#wdTarget', mask).value);
       if (!name) { toast('名称不能为空'); return; }
       if (!target) { toast('目标价格不能为空'); return; }
-      var rawSaved = String($('#wdSaved', mask).value || '').replace(/[^\d.]/g, '');
-      var newSaved = rawSaved ? J.round2(Number(rawSaved) || 0) : 0;
-      if (!isFinite(newSaved) || newSaved < 0) newSaved = 0;
-      var diffSaved = J.round2(newSaved - (Number(w.saved) || 0));
-      if (diffSaved !== 0) {
-        if (!Array.isArray(w.records)) w.records = [];
-        w.records.push({
-          id: J.uid(),
-          date: J.todayStr(),
-          amount: diffSaved,
-          note: '手动调整已攒金额',
-          at: Date.now()
-        });
-        w.saved = newSaved;
-      }
       w.name = name;
       w.target = target;
       w.note = ($('#wdNote', mask).value || '').trim();
