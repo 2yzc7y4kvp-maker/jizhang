@@ -669,7 +669,7 @@
           '<div class="metric-col">' +
             '<small>每日可用</small>' +
             '<b' + (isOver ? ' class="over"' : '') + '>¥' + J.money(isOver ? 0 : bs.dailyAvailable) + '</b>' +
-            '<span>' + (bs.daysLeft > 0 ? '剩余 ' + bs.daysLeft + ' 天' : '已过本月') + '</span>' +
+            '<span>' + (bs.daysLeft > 0 ? '剩余 ' + bs.daysLeft + ' 天' : (ym === J.ymOf(J.todayStr()) ? '本月最后一天' : '已过本月')) + '</span>' +
           '</div>' +
           '<div class="metric-col">' +
             '<small>待扣订阅</small>' +

@@ -1159,11 +1159,13 @@
     var daysLeft = 0;
     if (ym === cur) {
       var td = Number(t.slice(8, 10)) || 1;
-      daysLeft = Math.max(1, r.days - td + 1);
+      daysLeft = Math.max(0, r.days - td);
     } else if (ym > cur) {
       daysLeft = r.days;
     }
-    var dailyAvailable = daysLeft > 0 ? round2(remaining / daysLeft) : 0;
+    var dailyAvailable = daysLeft > 0
+      ? round2(remaining / daysLeft)
+      : (ym === cur ? round2(Math.max(0, remaining)) : 0);
     var kfcPrice = Math.max(1, Number(state.settings && state.settings.kfcPrice) || 35);
     var kfcCount = Math.floor(Math.abs(remaining) / kfcPrice);
     return {

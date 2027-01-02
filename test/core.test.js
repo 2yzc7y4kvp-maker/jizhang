@@ -183,11 +183,13 @@ const bState = J.migrate({
 });
 eq('本月待扣订阅只算未来扣款日', J.pendingSubs(bState, '2026-12', '2026-12-20'), 30);
 const bStats = J.budgetStats(bState, '2026-12', '2026-12-20');
-eq('剩余天数含当天', bStats.daysLeft, 12);
+eq('剩余天数不含当天', bStats.daysLeft, 11);
 eq('KFC 单价默认', bStats.kfcPrice, 35);
 close('预算已用只算生活费不含订阅', bStats.spent, 2245.39);
 close('预算剩余=预算-生活费', bStats.remaining, 2500 - 2245.39);
-close('每日可用=剩余/剩余天数', bStats.dailyAvailable, (2500 - 2245.39) / 12);
+close('每日可用=剩余/不含今天的剩余天数', bStats.dailyAvailable, (2500 - 2245.39) / 11);
+const bLastDay = J.budgetStats(bState, '2026-12', '2026-12-31');
+eq('月底最后一天剩余天数为 0 且每日可用不除零', bLastDay.daysLeft === 0 && near(bLastDay.dailyAvailable, 2500 - 2245.39), true);
 
 /* ---------- 储值卡（校园卡机制：充值计入生活费，刷卡/校准只扣余额不重复计入） ---------- */
 eq('未建卡时校园卡充值自动归为饮食而非游戏', J.classifyGroup('校园卡充值'), 'food');
